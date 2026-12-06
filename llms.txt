@@ -26,7 +26,7 @@ Rules for writing code against this library:
 - [Usage guide](https://raw.githubusercontent.com/younghwan91/krx-fundamentals-client/main/docs/guide.md): batch queries, key rotation, screening and ranking, development commands
 - [Comparison with other approaches](https://raw.githubusercontent.com/younghwan91/krx-fundamentals-client/main/docs/comparison.md): direct OpenDART calls, pykrx and FinanceDataReader, measured 2026-11
 - [Architecture](https://raw.githubusercontent.com/younghwan91/krx-fundamentals-client/main/docs/architecture.md): scraper structure, ranking and screening, DART call order
-- [Examples](https://raw.githubusercontent.com/younghwan91/krx-fundamentals-client/main/examples/README.md): `basic_usage.py`, `screening.py`, `portfolio_analysis.py`
+- [Examples](https://raw.githubusercontent.com/younghwan91/krx-fundamentals-client/main/examples/README.md): `quickstart.ipynb` (Colab), `basic_usage.py`, `screening.py`, `portfolio_analysis.py`
 
 ## Optional
 

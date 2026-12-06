@@ -15,7 +15,7 @@ Install with one pip line; no server, cache or scheduler — each call queries t
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/github/license/younghwan91/krx-fundamentals-client)](LICENSE)
 
-[Guide (KO)](docs/guide.md) · [Comparison (KO)](docs/comparison.md) · [Architecture (KO)](docs/architecture.md) · [Examples](examples/) · [한국어](README.md)
+[Open in Colab](https://colab.research.google.com/github/younghwan91/krx-fundamentals-client/blob/main/examples/quickstart.ipynb) · [Guide (KO)](docs/guide.md) · [Comparison (KO)](docs/comparison.md) · [Architecture (KO)](docs/architecture.md) · [Examples](examples/) · [한국어](README.md)
 
 </div>
 
@@ -43,15 +43,14 @@ BPS                  92,903원        433,826원        443,872원        172,31
 출처: 네이버 증권 · 투자 판단의 근거가 아닌 참고용 수치입니다.
 ```
 
-<sub>Real output from 2026-11-27 (labels are in Korean). Reorder columns with <code>--sort per</code> (or <code>pbr</code>, <code>dividend</code>, <code>cap</code>); add <code>--json</code> for <code>InvestmentRatio</code> JSON. Without <a href="https://docs.astral.sh/uv/">uv</a>, <code>pip install</code> and run <code>krx-fundamentals 005930</code>.</sub>
+<sub>Real output from 2026-11-27 (labels are in Korean). Reorder columns with <code>--sort per</code> (or <code>pbr</code>, <code>dividend</code>, <code>cap</code>); add <code>--csv</code> or <code>--json</code> for CSV or JSON. With a DART key, <code>--financials 5</code> shows five years of financial statements. Without <a href="https://docs.astral.sh/uv/">uv</a>, <code>pip install</code> and run <code>krx-fundamentals 005930</code>.</sub>
 
-In code it's three lines:
+In code it's two lines, with no `await`, so it also works in Jupyter and Colab:
 
 ```python
 # pip install git+https://github.com/younghwan91/krx-fundamentals-client
-import asyncio
-from krx_fundamentals_client import NaverScraper
-print(asyncio.run(NaverScraper().fetch_stock_info("005930")))
+from krx_fundamentals_client import get_ratios
+print(get_ratios(["삼성전자", "000660"]))
 ```
 
 More verified snippets (batch statements and debt ratio, screening, dividend history, analyst consensus, point-in-time share counts) are in the [Korean README](README.md#사용-예).
@@ -65,13 +64,39 @@ More verified snippets (batch statements and debt ratio, screening, dividend his
 
 ## Quick start
 
-Not on PyPI yet; install directly from git:
+Not on PyPI yet; install directly from git. Add `[pandas]` to get results as DataFrames:
 
 ```bash
-pip install git+https://github.com/younghwan91/krx-fundamentals-client
+pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"
 ```
 
-Get a free DART API key at [opendart.fss.or.kr](https://opendart.fss.or.kr) and fetch eight years of Samsung Electronics (`005930`) statements:
+Ratios (Naver) need no key; financial statements and dividends (DART) need a free key from [opendart.fss.or.kr](https://opendart.fss.or.kr). Pick a starting point:
+
+**Terminal**
+
+```bash
+krx-fundamentals 삼성전자 SK하이닉스 --csv > ratios.csv   # CSV for a spreadsheet
+export DART_API_KEY=...
+krx-fundamentals 삼성전자 셀트리온 --financials 3            # revenue, operating income, net income, debt ratio
+```
+
+**Notebook or script** [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/younghwan91/krx-fundamentals-client/blob/main/examples/quickstart.ipynb)
+
+Sync helpers need no `await` and work where an event loop is already running (Jupyter, Colab):
+
+```python
+from krx_fundamentals_client import get_financials, get_ratios, to_dataframe
+
+ratios = to_dataframe(get_ratios(["삼성전자", "현대차", "KB금융"]))       # no key
+fs = to_dataframe(get_financials("삼성전자", range(2021, 2026), api_key="..."))  # years without a filing are skipped
+print(ratios[["name", "price", "per", "pbr", "dividend_yield"]])
+```
+
+An ambiguous name such as `"삼성"` raises `StockNotFoundError` with the candidates instead of picking one. `get_dividends` returns dividend history. The [notebook](examples/quickstart.ipynb) is saved with its outputs.
+
+**Async app**
+
+Use the scrapers directly to reuse connections and batch calls (`fetch_financials_batch`, up to 100 tickers per call). Eight years of Samsung Electronics (`005930`) statements:
 
 ```python
 import asyncio
@@ -102,6 +127,7 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 | [Naver Finance](https://m.stock.naver.com) | `NaverScraper` | One `InvestmentRatio`: price, market cap, PER, PBR, EPS, BPS, dividend yield, volume, 52-week high/low, foreign ownership (measured 2026-10). Accounting ratios such as ROE and debt ratio stay `None` | Per ticker; `fetch_batch` for many | None |
 | [KRX Information Data System](http://data.krx.co.kr) | `KrxScraper` | PER, PBR, market cap, sectors | Whole-market bulk CSV | None (currently blocked) |
 
+- **Sync helpers and DataFrames:** `get_ratios`, `get_financials` and `get_dividends` take a stock name or code without `await`; `to_dataframe` turns results into a pandas DataFrame (with the `[pandas]` extra).
 - **Unified Pydantic models:** Import `Company`, `FinancialStatement`, `SharesOutstanding`, `InvestmentRatio`, `Dividend`, `Shareholder`, `Executive`, and `SectorOverview` directly from `krx_fundamentals_client` ([`models/schemas.py`](src/krx_fundamentals_client/models/schemas.py)).
 - **Screening and ranking:** `screen_stocks` and `rank_stocks` (`RankingMetric`) are pure functions that filter and sort a `list[InvestmentRatio]` in place.
 - **Lightweight, zero-server client:** Four dependencies (`httpx`, `beautifulsoup4`, `lxml`, `pydantic`); state and storage belong to the caller.
