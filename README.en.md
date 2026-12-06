@@ -144,6 +144,27 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 - **Optional numeric fields:** When a source does not provide an item, it stays `None` rather than being invented.
 - **DART `corp_code` cache:** The first call downloads the full mapping once and caches it on the instance for 24 hours, so reuse one scraper across tickers.
 
+## Configuration
+
+The library reads no environment variables. Pass the key and tune request pacing in code.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `DartScraper(api_key=...)` | (required) | Free key from [opendart.fss.or.kr](https://opendart.fss.or.kr). `get_financials` and `get_dividends` take it as `api_key=`. |
+| `min_delay` / `max_delay` (seconds) | DART, Naver `0.3` / `1.0`; KRX `1.0` / `3.0` | Each request waits a random time in this range. Change it on the instance, e.g. `naver.min_delay = 0.1`. |
+| `timeout` (seconds) | DART, Naver `15.0`; KRX `30.0` | Time limit for one request. |
+| `max_retries` | `3` | Attempts on an HTTP error or connection failure, about 2 s and then 4 s apart. |
+| `[pandas]` extra | not installed | Needed only for `to_dataframe`: `pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"` |
+
+CLI (`krx-fundamentals`) options:
+
+| Option | What it does |
+|---|---|
+| `STOCK ...` | One or more stock names or 6-character codes. |
+| `--json` / `--csv` | Print JSON or CSV instead of the table. Not together. |
+| `--sort per\|pbr\|dividend\|cap` | Column order: `per` and `pbr` ascending, `dividend` and `cap` descending. |
+| `--financials N` | Show the last N fiscal years (1–10) of DART statements instead of ratios. Needs the `DART_API_KEY` environment variable; not with `--sort`. |
+
 ## Docs
 
 | Doc | What's inside |
@@ -153,6 +174,37 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 | [docs/architecture.md](docs/architecture.md) | Scraper structure, ranking/screening, DART call order (Korean) |
 | [docs/krx-blocked.md](docs/krx-blocked.md) | Code walkthrough of the KRX block (Korean) |
 | [`examples/`](examples/) | Basic usage, screening, portfolio examples |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Data flow, call graph, external API and environment spec (Korean) |
+
+## Project layout
+
+```text
+src/krx_fundamentals_client/
+├── __init__.py          # public API
+├── easy.py              # get_ratios, get_financials, get_dividends, name lookup
+├── cli.py               # the krx-fundamentals command
+├── frame.py             # to_dataframe
+├── screening.py         # screen_stocks, rank_stocks
+├── models/schemas.py    # Pydantic models and Market, ReportType, RankingMetric
+└── scrapers/
+    ├── base.py          # shared httpx client, pacing, retries
+    ├── dart.py          # DartScraper, DartQuotaExceededError
+    ├── naver.py         # NaverScraper, NaverConsensusScraper
+    └── krx.py           # KrxScraper, KrxBlockedError (blocked)
+tests/                   # pytest; conftest.py blocks real network calls
+examples/                # Colab notebook and example scripts
+docs/                    # guide, comparison, structure, KRX block notes
+```
+
+## Development
+
+Install the dev dependencies with [uv](https://docs.astral.sh/uv/), then run the tests and lint. Rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+```bash
+uv sync --extra dev
+uv run pytest -q
+uv run ruff check src tests
+```
 
 ## Related projects
 
