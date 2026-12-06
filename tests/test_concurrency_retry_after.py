@@ -83,13 +83,41 @@ async def test_fetch_batch_rejects_zero_concurrency():
 # ------------------------------------------------------------ throttle
 
 
-async def test_concurrent_throttles_space_request_starts(sleeps, monkeypatch):
-    # 같은 인스턴스로 gather 해도 요청 시작 간격이 delay 이상 벌어진다
+async def test_gather_outside_batch_keeps_independent_delays(sleeps, monkeypatch):
+    # quant-airflow 는 한 인스턴스를 Semaphore(8) 로 나눠 쓴다 — 각 요청이 따로 쉬어야 한다
     monkeypatch.setattr(base, "time", SimpleNamespace(monotonic=lambda: 100.0))
     scraper = _Dummy()
     scraper.min_delay = scraper.max_delay = 0.5
     await asyncio.gather(scraper._throttle(), scraper._throttle(), scraper._throttle())
-    assert sleeps == [0.5, 1.0, 1.5]
+    assert sleeps == [0.5, 0.5, 0.5]
+
+
+async def test_fetch_batch_spaces_request_starts(sleeps, monkeypatch):
+    # fetch_batch 가 띄운 요청끼리는 출발 시각이 min_delay 이상 벌어진다(빈도가 늘지 않는다)
+    monkeypatch.setattr(base, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    naver = NaverScraper()
+    naver.min_delay = naver.max_delay = 0.5
+
+    async def info(ticker: str) -> InvestmentRatio:
+        await naver._throttle()  # /basic
+        await naver._throttle()  # /integration
+        return InvestmentRatio(ticker=ticker)
+
+    naver.fetch_stock_info = info  # type: ignore[method-assign]
+    got = await naver.fetch_batch(TICKERS[:4], concurrency=4)
+    assert [r.ticker for r in got] == TICKERS[:4]
+    assert sorted(sleeps) == [0.5 * k for k in range(1, 9)]
+
+
+async def test_retry_after_holds_the_whole_batch(sleeps, monkeypatch):
+    # 429 + Retry-After 면 같은 배치의 다른 요청도 그 시간 뒤로 미룬다
+    monkeypatch.setattr(base, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    scraper = _scraper_with([_status(429, {"Retry-After": "3"}), _status(200)])
+    with scraper._paced():
+        await scraper.fetch(_URL)
+        sleeps.clear()
+        await scraper._throttle()
+    assert sleeps == [3.0]
 
 
 async def test_sequential_throttle_waits_delay_each_time(sleeps, monkeypatch):

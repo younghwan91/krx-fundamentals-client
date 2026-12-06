@@ -14,6 +14,9 @@ import random
 import time
 import warnings
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, overload
 
 import httpx
@@ -113,6 +116,52 @@ def _retry_after(exc: httpx.HTTPError) -> float | None:
     return min(seconds, MAX_RETRY_AFTER)
 
 
+class _Pacer:
+    """한 배치 안에서 요청 출발 시각을 줄 세운다.
+
+    ``await`` 없이 자리를 잡으므로 잠금이 필요 없다.
+
+    Attributes:
+        owner: 이 줄을 쓰는 스크레이퍼. 다른 인스턴스의 요청은 줄에 서지 않는다.
+        next_at: 다음 요청이 나갈 수 있는 가장 이른 시각(``time.monotonic``).
+    """
+
+    def __init__(self, owner: object) -> None:
+        """빈 줄을 만든다.
+
+        Args:
+            owner: 이 줄을 쓰는 스크레이퍼.
+        """
+        self.owner = owner
+        self.next_at = 0.0
+
+    def reserve(self, delay: float) -> float:
+        """앞 요청의 출발 시각 ``delay`` 초 뒤로 자리를 잡는다.
+
+        Args:
+            delay: 앞 요청과 벌릴 간격(초).
+
+        Returns:
+            지금부터 기다릴 초.
+        """
+        now = time.monotonic()
+        start = max(now, self.next_at) + delay
+        self.next_at = start
+        return start - now
+
+    def hold(self, seconds: float) -> None:
+        """서버가 기다리라고 한 동안(``Retry-After``) 줄 전체를 미룬다.
+
+        Args:
+            seconds: 지금부터 미룰 초.
+        """
+        self.next_at = max(self.next_at, time.monotonic() + seconds)
+
+
+#: 지금 도는 배치의 줄. :meth:`BaseScraper._paced` 안에서 띄운 태스크만 본다.
+_PACER: ContextVar[_Pacer | None] = ContextVar("krx_fundamentals_pacer", default=None)
+
+
 def _is_retryable(exc: httpx.HTTPError) -> bool:
     """다시 보내면 성공할 수 있는 오류인지 판정한다.
 
@@ -161,8 +210,6 @@ class BaseScraper(ABC):
     max_delay: float = DEFAULT_HTTP.max_delay
     timeout: float = DEFAULT_HTTP.timeout
     max_retries: int = DEFAULT_HTTP.max_retries
-    #: 다음 요청이 나갈 수 있는 가장 이른 시각(``time.monotonic``). :meth:`_throttle` 이 정한다.
-    _next_request_at: float = 0.0
 
     def __init__(self, *, http: HttpConfig | None = None) -> None:
         """클라이언트 없이 초기화한다. 클라이언트는 첫 요청 때 만든다.
@@ -218,19 +265,40 @@ class BaseScraper(ABC):
             await self._client.aclose()
             self._client = None
 
+    def _pacer(self) -> _Pacer | None:
+        """지금 이 인스턴스가 따라야 할 배치 줄을 돌려준다.
+
+        Returns:
+            :meth:`_paced` 안이면 그 줄, 아니면 None.
+        """
+        pacer = _PACER.get()
+        return pacer if pacer is not None and pacer.owner is self else None
+
+    @contextmanager
+    def _paced(self) -> Iterator[None]:
+        """이 블록 안에서 띄운 요청끼리는 출발 간격을 ``min_delay`` 이상으로 둔다.
+
+        ``fetch_batch(concurrency=...)`` 가 쓴다. 블록 밖에서 호출자가 같은 인스턴스를
+        ``asyncio.gather`` 로 나눠 쓰는 경우는 지금처럼 요청마다 따로 쉰다.
+
+        Yields:
+            None.
+        """
+        token = _PACER.set(_Pacer(self))
+        try:
+            yield
+        finally:
+            _PACER.reset(token)
+
     async def _throttle(self) -> None:
         """요청 전에 ``min_delay``~``max_delay`` 초 사이 무작위로 기다린다.
 
-        순서대로 부르면 매번 그 시간만큼 기다린다. 같은 인스턴스를 동시에 쓰면
-        (``asyncio.gather``·``fetch_batch(concurrency=...)``) 앞 요청의 출발 시각 뒤로
-        자리를 잡으므로, 요청 시작 간격은 여전히 ``min_delay`` 이상이다. 자리를 잡는
-        동안 ``await`` 가 없어 잠금이 필요 없다.
+        :meth:`_paced` 안이면 앞 요청의 출발 시각 뒤로 자리를 잡아, 동시에 돌아도
+        요청 시작 간격이 ``min_delay`` 이상이다.
         """
         delay = random.uniform(self.min_delay, self.max_delay)
-        now = time.monotonic()
-        start = max(now, self._next_request_at) + delay
-        self._next_request_at = start
-        await asyncio.sleep(start - now)
+        pacer = self._pacer()
+        await asyncio.sleep(delay if pacer is None else pacer.reserve(delay))
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """요청을 보내고, 일시 오류(5xx·408·429·연결 실패)면 지수 백오프로 다시 보낸다.
@@ -268,6 +336,9 @@ class BaseScraper(ABC):
                     raise
                 retry_after = _retry_after(e)
                 wait = 2**attempt + random.random() if retry_after is None else retry_after
+                pacer = self._pacer()
+                if retry_after is not None and pacer is not None:
+                    pacer.hold(retry_after)  # 같은 배치의 다른 요청도 서버 대기를 따른다
                 logger.warning(
                     "[%s] %s %s attempt %d failed: %s, retry in %.1fs",
                     self.source, method, url, attempt, describe_http_error(e), wait,

@@ -285,9 +285,9 @@ class NaverScraper(BaseScraper):
     ) -> list[InvestmentRatio]:
         """여러 종목의 투자지표를 모은다. 기본은 한 종목씩 순서대로.
 
-        ``concurrency`` 를 올리면 그만큼의 종목을 함께 진행한다. 요청 시작 간격은
-        :meth:`_throttle` 이 그대로 지키므로 겹치는 것은 응답 대기뿐이고, 초당 요청
-        수가 ``1 / min_delay`` 를 넘지 않는다. 100종목마다 진행 상황을 로그로 남긴다.
+        ``concurrency`` 를 올리면 그만큼의 종목을 함께 진행한다. 이 배치가 보내는 요청의
+        시작 간격은 ``min_delay`` 이상으로 유지되므로 겹치는 것은 응답 대기뿐이고, 초당
+        요청 수가 ``1 / min_delay`` 를 넘지 않는다. 100종목마다 진행 상황을 로그로 남긴다.
 
         Args:
             tickers: 종목코드 목록.
@@ -320,7 +320,8 @@ class NaverScraper(BaseScraper):
                 )
             return ratio
 
-        fetched = await asyncio.gather(*(one(t) for t in tickers))
+        with self._paced():  # gather 가 띄우는 태스크는 이 줄을 물려받는다
+            fetched = await asyncio.gather(*(one(t) for t in tickers))
         results = [r for r in fetched if r is not None]
         logger.info(
             "[%s] Batch complete: %d / %d tickers collected",
