@@ -16,7 +16,7 @@ Rules for writing code against this library:
 - **`KrxScraper` is blocked** (KRX blocks automated downloads; measured 2026-08 and 2026-12): every call raises `KrxBlockedError`. Use `NaverScraper` or `get_ratios` for per-stock ratios; there is no full-market list.
 - DART daily quota exhaustion raises `DartQuotaExceededError`, which is distinct from an empty result. Do not run bulk calls against a shared key without asking.
 - `screen_stocks` and `rank_stocks(RankingMetric)` take `list[InvestmentRatio]` and filter or sort in place; they do no I/O.
-- CLI (no key): `krx-fundamentals 삼성전자 000660 [--json]` prints a side-by-side ratio table; names are resolved with `NaverScraper().search(name)` -> `[(code, name, Market)]`.
+- CLI (no key): `krx-fundamentals 삼성전자 000660 [--json | --csv] [--sort per|pbr|dividend|cap]` prints a side-by-side ratio table; `--financials N` (1-10, needs env `DART_API_KEY`) prints the last N fiscal years of revenue, operating income, net income and debt ratio per stock; names are resolved with `NaverScraper().search(name)` -> `[(code, name, Market)]`.
 - Stock codes are 6 characters (`005930`). Models are plain Pydantic: `Company`, `FinancialStatement`, `InvestmentRatio`, `Dividend`, `SharesOutstanding`, `Shareholder`, `Executive`.
 
 ## Docs

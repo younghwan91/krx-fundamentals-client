@@ -177,3 +177,128 @@ def test_main_keeps_block_bars_on_utf8(fake_naver, capsys):
     fake_naver([_ratio()])
     assert cli.main(["005930"]) == 0
     assert "█████░░░░░  50%" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- --csv
+
+
+def test_csv_output_header(fake_naver, capsys):
+    fake_naver([_ratio(), _ratio(ticker="000660", name="SK하이닉스", per=None)])
+    assert cli.main(["005930", "000660", "--csv"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("ticker,name,market,")
+    assert lines[0].split(",") == list(InvestmentRatio.model_fields)
+    assert lines[1].startswith("005930,삼성전자,kospi,")
+    assert len(lines) == 3
+
+
+def test_csv_and_json_are_exclusive(fake_naver, capsys):
+    fake_naver([_ratio()])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["005930", "--csv", "--json"])
+    assert exc.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- --financials
+
+from datetime import date  # noqa: E402
+
+from krx_fundamentals_client.models.schemas import FinancialStatement, ReportType  # noqa: E402
+from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError  # noqa: E402
+
+
+def test_krw_eok_negative():
+    # 영업손실·순손실은 음수 — divmod 로 쪼개면 "-2조 7,655억" 처럼 틀린다
+    assert cli._krw_eok(-12_345.0) == "-1조 2,345억"
+    assert cli._krw_eok(-651.0) == "-651억"
+
+
+def _fs(year: int, **kw) -> FinancialStatement:
+    base = dict(
+        ticker="005930", year=year, report_type=ReportType.ANNUAL,
+        revenue=300e12, operating_income=-1.2345e12, net_income=30e12,
+        total_liabilities=100e12, total_equity=400e12,
+    )
+    return FinancialStatement(**{**base, **kw})
+
+
+@pytest.fixture
+def fake_dart(monkeypatch):
+    from krx_fundamentals_client.scrapers.dart import DartScraper
+
+    inst = DartScraper(api_key="test")
+    inst.calls = []
+
+    async def fetch_financials(ticker, year, report_type=ReportType.ANNUAL):
+        inst.calls.append((ticker, year))
+        return None if year == date.today().year - 2 else _fs(year, ticker=ticker)
+
+    inst.fetch_financials = fetch_financials
+    inst.close = AsyncMock()
+    monkeypatch.setattr(cli, "DartScraper", lambda api_key: inst)
+    monkeypatch.setenv("DART_API_KEY", "test")
+    return inst
+
+
+def test_financials_without_key_exits_2(fake_naver, monkeypatch, capsys):
+    fake_naver([])
+    monkeypatch.delenv("DART_API_KEY", raising=False)
+    assert cli.main(["005930", "--financials", "3"]) == 2
+    assert "opendart.fss.or.kr" in capsys.readouterr().err
+
+
+def test_financials_table(fake_naver, fake_dart, capsys):
+    fake_naver([])
+    assert cli.main(["005930", "--financials", "3"]) == 0
+    this = date.today().year
+    assert fake_dart.calls == [("005930", this - 3), ("005930", this - 2), ("005930", this - 1)]
+    out = capsys.readouterr().out
+    assert "부채비율" in out and "005930" in out
+    assert str(this - 1) in out and str(this - 2) not in out  # 공시 없는 해는 빠진다
+    assert "300조" in out and "-1조 2,345억" in out and "25.00%" in out
+    fake_dart.close.assert_awaited_once()
+
+
+def test_financials_json(fake_naver, fake_dart, capsys):
+    fake_naver([])
+    assert cli.main(["005930", "--financials", "1", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [(r["ticker"], r["year"]) for r in out] == [("005930", date.today().year - 1)]
+
+
+def test_financials_csv(fake_naver, fake_dart, capsys):
+    fake_naver([])
+    assert cli.main(["005930", "--financials", "1", "--csv"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split(",") == list(FinancialStatement.model_fields)
+    assert len(lines) == 2
+
+
+def test_financials_quota_exceeded(fake_naver, fake_dart, capsys):
+    fake_naver([])
+
+    async def boom(ticker, year, report_type=ReportType.ANNUAL):
+        raise DartQuotaExceededError("020")
+
+    fake_dart.fetch_financials = boom
+    assert cli.main(["005930", "--financials", "1"]) == 1
+    assert "한도" in capsys.readouterr().err
+    fake_dart.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("bad", "msg"), [("0", "1~10"), ("11", "1~10"), ("x", "정수가 아닙니다")])
+def test_financials_years_range(fake_naver, capsys, bad, msg):
+    fake_naver([])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["005930", "--financials", bad])
+    assert exc.value.code == 2
+    assert msg in capsys.readouterr().err
+
+
+def test_financials_rejects_sort(fake_naver, fake_dart, capsys):
+    fake_naver([])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["005930", "--financials", "1", "--sort", "per"])
+    assert exc.value.code == 2
+    assert "--sort" in capsys.readouterr().err
