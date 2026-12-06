@@ -321,6 +321,36 @@ def _parse_shares_outstanding(
     )
 
 
+def _parse_corp_zip(content: bytes) -> dict[str, str]:
+    """corpCode.xml ZIP 을 읽어 ``{종목코드: 고유번호}`` 매핑을 만든다.
+
+    XML 이 수십 MB 라 트리 전체를 만들지 않고 ``<list>`` 원소를 하나씩 읽고 버린다.
+    CPU 를 오래 쓰므로 :meth:`DartScraper.load_corp_codes` 가 스레드에서 부른다.
+
+    Args:
+        content: DART 가 준 ZIP 바이트.
+
+    Returns:
+        종목코드 → DART 고유번호. 종목코드나 고유번호가 빈(비상장) 회사는 빠지고,
+        앞뒤 공백은 지운다.
+
+    Raises:
+        zipfile.BadZipFile: ZIP 이 아닐 때(오류 시 DART 는 JSON 을 준다).
+        xml.etree.ElementTree.ParseError: XML 이 깨졌을 때.
+    """
+    mapping: dict[str, str] = {}
+    with zipfile.ZipFile(io.BytesIO(content)) as zf, zf.open(zf.namelist()[0]) as fh:
+        for _, el in ET.iterparse(fh):
+            if el.tag != "list":
+                continue
+            stock_code = (el.findtext("stock_code") or "").strip()
+            corp_code = (el.findtext("corp_code") or "").strip()
+            if stock_code and corp_code:
+                mapping[stock_code] = corp_code
+            el.clear()
+    return mapping
+
+
 class DartScraper(BaseScraper):
     """DART OpenAPI 클라이언트.
 
@@ -453,17 +483,9 @@ class DartScraper(BaseScraper):
             logger.warning("[dart] Failed to download corp code ZIP: %s", describe_http_error(e))
             return self._corp_map
 
-        mapping: dict[str, str] = {}
         try:
-            with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-                names = zf.namelist()
-                xml_bytes = zf.read(names[0])
-            root = ET.fromstring(xml_bytes)
-            for item in root.iter("list"):
-                corp_code = (item.findtext("corp_code") or "").strip()
-                stock_code = (item.findtext("stock_code") or "").strip()
-                if stock_code and corp_code:
-                    mapping[stock_code] = corp_code
+            # 파싱은 수십 MB XML 을 도는 CPU 작업 — 이벤트 루프를 막지 않게 스레드에서
+            mapping = await asyncio.to_thread(_parse_corp_zip, resp.content)
         except zipfile.BadZipFile:
             # 일한도 소진 등 오류 시 ZIP 대신 JSON 오류 payload 가 온다.
             try:
