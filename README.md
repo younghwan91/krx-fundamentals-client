@@ -140,7 +140,7 @@ asyncio.run(main())
 - **단일 Pydantic 모델:** `Company`, `FinancialStatement`, `SharesOutstanding`, `InvestmentRatio`, `Dividend`, `Shareholder`, `Executive`, `SectorOverview`를 `krx_fundamentals_client`에서 바로 import합니다([`models/schemas.py`](src/krx_fundamentals_client/models/schemas.py)).
 - **스크리닝·랭킹:** `screen_stocks`와 `rank_stocks`(`RankingMetric`)는 `list[InvestmentRatio]`를 받아 그 자리에서 거르고 정렬하는 순수 함수입니다.
 - **동기 헬퍼와 DataFrame:** `get_ratios`·`get_financials`·`get_dividends`는 `await` 없이 종목명이나 코드로 받고, `to_dataframe`은 결과를 pandas DataFrame으로 바꿉니다(`[pandas]` 설치 시).
-- **서버 없는 경량 클라이언트:** 의존성은 `httpx`, `beautifulsoup4`, `lxml`, `pydantic` 넷뿐이며 상태와 저장은 호출자가 맡습니다.
+- **서버 없는 경량 클라이언트:** 의존성은 `httpx`, `pydantic` 둘뿐이며 상태와 저장은 호출자가 맡습니다.
 
 ## 사용 예
 

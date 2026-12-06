@@ -130,7 +130,7 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 - **Sync helpers and DataFrames:** `get_ratios`, `get_financials` and `get_dividends` take a stock name or code without `await`; `to_dataframe` turns results into a pandas DataFrame (with the `[pandas]` extra).
 - **Unified Pydantic models:** Import `Company`, `FinancialStatement`, `SharesOutstanding`, `InvestmentRatio`, `Dividend`, `Shareholder`, `Executive`, and `SectorOverview` directly from `krx_fundamentals_client` ([`models/schemas.py`](src/krx_fundamentals_client/models/schemas.py)).
 - **Screening and ranking:** `screen_stocks` and `rank_stocks` (`RankingMetric`) are pure functions that filter and sort a `list[InvestmentRatio]` in place.
-- **Lightweight, zero-server client:** Four dependencies (`httpx`, `beautifulsoup4`, `lxml`, `pydantic`); state and storage belong to the caller.
+- **Lightweight, zero-server client:** Two dependencies (`httpx`, `pydantic`); state and storage belong to the caller.
 
 ## Why it is built this way
 
