@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import random
+import time
 import warnings
 from abc import ABC, abstractmethod
 from typing import Any, overload
@@ -67,6 +69,10 @@ def parse_int(value: object, default: int | None = None) -> int | None:
 #: 나머지 4xx(401·403·404 등)는 재시도하지 않고 바로 올린다.
 RETRYABLE_4XX = frozenset({408, 429})
 
+#: ``Retry-After`` 를 따르는 상태코드와 그 대기 상한(초).
+RETRY_AFTER_STATUSES = frozenset({429, 503})
+MAX_RETRY_AFTER = 60.0
+
 
 def describe_http_error(exc: BaseException) -> str:
     """로그에 남길 오류 요약을 만든다. URL 은 넣지 않는다.
@@ -82,6 +88,29 @@ def describe_http_error(exc: BaseException) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     return type(exc).__name__
+
+
+def _retry_after(exc: httpx.HTTPError) -> float | None:
+    """429·503 응답의 ``Retry-After`` (초 단위 숫자)를 읽는다.
+
+    Args:
+        exc: 요청 중 난 httpx 오류.
+
+    Returns:
+        기다릴 초(:data:`MAX_RETRY_AFTER` 를 넘으면 상한). 429·503 이 아니거나
+        헤더가 없거나 날짜 형식·음수·숫자가 아니면 None — 그때는 지수 백오프를 쓴다.
+    """
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return None
+    if exc.response.status_code not in RETRY_AFTER_STATUSES:
+        return None
+    try:
+        seconds = float(exc.response.headers.get("Retry-After", ""))
+    except ValueError:
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, MAX_RETRY_AFTER)
 
 
 def _is_retryable(exc: httpx.HTTPError) -> bool:
@@ -132,6 +161,8 @@ class BaseScraper(ABC):
     max_delay: float = DEFAULT_HTTP.max_delay
     timeout: float = DEFAULT_HTTP.timeout
     max_retries: int = DEFAULT_HTTP.max_retries
+    #: 다음 요청이 나갈 수 있는 가장 이른 시각(``time.monotonic``). :meth:`_throttle` 이 정한다.
+    _next_request_at: float = 0.0
 
     def __init__(self, *, http: HttpConfig | None = None) -> None:
         """클라이언트 없이 초기화한다. 클라이언트는 첫 요청 때 만든다.
@@ -188,12 +219,24 @@ class BaseScraper(ABC):
             self._client = None
 
     async def _throttle(self) -> None:
-        """``min_delay``~``max_delay`` 초 사이 무작위로 기다린다."""
+        """요청 전에 ``min_delay``~``max_delay`` 초 사이 무작위로 기다린다.
+
+        순서대로 부르면 매번 그 시간만큼 기다린다. 같은 인스턴스를 동시에 쓰면
+        (``asyncio.gather``·``fetch_batch(concurrency=...)``) 앞 요청의 출발 시각 뒤로
+        자리를 잡으므로, 요청 시작 간격은 여전히 ``min_delay`` 이상이다. 자리를 잡는
+        동안 ``await`` 가 없어 잠금이 필요 없다.
+        """
         delay = random.uniform(self.min_delay, self.max_delay)
-        await asyncio.sleep(delay)
+        now = time.monotonic()
+        start = max(now, self._next_request_at) + delay
+        self._next_request_at = start
+        await asyncio.sleep(start - now)
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """요청을 보내고, 일시 오류(5xx·408·429·연결 실패)면 지수 백오프로 다시 보낸다.
+
+        429·503 에 초 단위 ``Retry-After`` 가 오면 백오프 대신 그 시간(상한
+        :data:`MAX_RETRY_AFTER`)을 기다린다.
 
         다른 4xx 는 다시 보내도 같으므로 바로 올리고, 마지막 시도 뒤에는 기다리지 않는다.
         로그에는 URL 의 쿼리(DART API 키)가 남지 않게 오류를 요약해 적는다.
@@ -223,7 +266,8 @@ class BaseScraper(ABC):
             except (httpx.HTTPStatusError, httpx.RequestError) as e:
                 if attempt == self.max_retries or not _is_retryable(e):
                     raise
-                wait = 2**attempt + random.random()
+                retry_after = _retry_after(e)
+                wait = 2**attempt + random.random() if retry_after is None else retry_after
                 logger.warning(
                     "[%s] %s %s attempt %d failed: %s, retry in %.1fs",
                     self.source, method, url, attempt, describe_http_error(e), wait,

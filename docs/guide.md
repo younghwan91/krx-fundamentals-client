@@ -50,6 +50,11 @@ finally:
     await naver.close()
 ```
 
+`fetch_batch` 는 한 종목씩 순서대로 받는다(종목당 요청 2개, 요청마다 0.3~1.0초 쉰다). 종목이 많으면
+`fetch_batch(tickers, concurrency=4)` 처럼 동시에 진행할 종목 수를 올린다. 요청 시작 간격은 그대로라
+겹치는 것은 응답 대기뿐이고, 결과는 입력 순서를 따른다. 429·503 에 `Retry-After` (초)가 오면 그만큼
+(최대 60초) 기다렸다 다시 보낸다.
+
 ## 구조
 
 ```mermaid

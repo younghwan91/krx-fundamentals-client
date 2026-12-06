@@ -3,6 +3,8 @@
 ## 다음 버전
 
 ### 추가
+- `NaverScraper.fetch_batch(tickers, concurrency=...)`: 여러 종목을 함께 진행합니다. 요청 시작 간격(`min_delay` 이상)은 같은 인스턴스를 동시에 써도 지켜지고, 결과는 입력 순서를 따릅니다. 기본 1은 지금처럼 순차입니다 (#42).
+- 429·503 응답에 초 단위 `Retry-After` 가 오면 고정 백오프 대신 그 시간(최대 60초)을 기다렸다 다시 보냅니다 (#42).
 - 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`.
 - `NaverConsensusScraper`를 `krx_fundamentals_client`에서 바로 import 합니다(기존 경로도 그대로).
 - `to_dataframe`: 모델(또는 리스트)을 pandas DataFrame 으로 바꿉니다. 선택 설치 `pip install "krx-fundamentals-client[pandas]"`.
