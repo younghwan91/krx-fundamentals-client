@@ -753,3 +753,38 @@ def test_parse_unit_number(raw, expected):
 )
 def test_parse_krw_eok(raw, expected):
     assert parse_krw_eok(raw) == expected
+
+
+def _krx_post(mode: str):
+    """KRX 차단 두 가지: 2026-08 은 OTP 가 "LOGOUT", 2026-12 는 OTP 는 나오고 다운로드가 403."""
+
+    async def post(url, **kwargs):
+        req = httpx.Request("POST", url)
+        if "GenerateOTP" in url:
+            otp = "LOGOUT\n" if mode == "logout" else "otp-token"
+            return httpx.Response(200, text=otp, request=req)
+        resp = httpx.Response(403, request=req)
+        raise httpx.HTTPStatusError("403 Forbidden", request=req, response=resp)
+
+    return post
+
+
+@pytest.mark.parametrize("mode", ["logout", "download_403"])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: s.fetch_investment_ratios(Market.KOSPI),
+        lambda s: s.fetch_market_cap(Market.KOSPI),
+        lambda s: s.fetch_listed_shares(Market.KOSPI),
+        lambda s: s.fetch_sectors(),
+    ],
+    ids=["ratios", "market_cap", "listed_shares", "sectors"],
+)
+async def test_krx_blocked_raises(call, mode):
+    # 차단을 빈 결과("종목 없음")나 날것의 HTTP 오류가 아니라 원인이 적힌 예외로 알린다
+    from krx_fundamentals_client import KrxBlockedError
+
+    scraper = KrxScraper()
+    scraper.fetch_post = AsyncMock(side_effect=_krx_post(mode))
+    with pytest.raises(KrxBlockedError, match="NaverScraper"):
+        await call(scraper)

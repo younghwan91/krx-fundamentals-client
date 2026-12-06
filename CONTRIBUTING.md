@@ -28,7 +28,7 @@ uv lock --check                   # uv.lock 은 커밋합니다
 
 - 테스트는 DART·네이버 서버에 실제 요청을 보내지 않습니다. 새 테스트도 pytest-httpx 목으로 써 주세요.
 - 라이브러리는 환경변수를 읽지 않습니다(`DartScraper(api_key=...)`). `examples/` 만 `DART_API_KEY` 를 읽습니다. DART 키를 커밋·이슈·PR 에 넣지 마세요.
-- `KrxScraper` 는 KRX 가 막아 예외 없이 빈 리스트를 돌려줍니다([docs/krx-blocked.md](docs/krx-blocked.md)). 빈 결과를 "종목 없음" 으로 읽지 마세요.
+- `KrxScraper` 는 KRX 가 막아 `KrxBlockedError` 를 냅니다([docs/krx-blocked.md](docs/krx-blocked.md)). 종목별 투자지표는 `NaverScraper` 로 받습니다.
 - `ruff format` 은 CI 가 돌리지 않습니다. 기능 PR 에서 레포 전체를 재포매팅하지 마세요.
 
 ## 커밋과 PR

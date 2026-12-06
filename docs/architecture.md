@@ -14,13 +14,13 @@
 | 소스 | 클래스 | 수집 단위 |
 |-----|-------|----------|
 | DART OpenAPI | [`DartScraper`](../src/krx_fundamentals_client/scrapers/dart.py) | 종목 단위 (호출마다 1개 티커) — 재무제표는 `fetch_financials_batch`로 최대 100종목/호출 배치 가능 |
-| KRX 정보데이터시스템 | [`KrxScraper`](../src/krx_fundamentals_client/scrapers/krx.py) | 시장 전체 벌크 CSV (OTP 2단계 다운로드) |
+| KRX 정보데이터시스템 | [`KrxScraper`](../src/krx_fundamentals_client/scrapers/krx.py) | 시장 전체 벌크 CSV (OTP 2단계 다운로드) — 막혀 있어 `KrxBlockedError`([krx-blocked.md](krx-blocked.md)) |
 | 네이버 금융 모바일 API | [`NaverScraper`](../src/krx_fundamentals_client/scrapers/naver.py) | 종목 단위, 다수 종목은 `fetch_batch`로 순차 수집 |
 
 ## 랭킹 · 스크리닝
 
 [`screening.py`](../src/krx_fundamentals_client/screening.py)의 `screen_stocks`/`rank_stocks`는
-캐시나 상태를 갖지 않는 순수 함수다 — 호출자가 (보통 `KrxScraper.fetch_investment_ratios()`로
+캐시나 상태를 갖지 않는 순수 함수다 — 호출자가 (보통 `NaverScraper.fetch_batch()`나 `get_ratios()`로
 받은) `list[InvestmentRatio]`를 넘기면 그 자리에서 필터링/정렬해 반환한다. 시장 전체를 매번
 다시 계산하므로, 반복 조회가 필요하면 호출자가 직접 결과를 보관해 재사용해야 한다.
 

@@ -254,11 +254,11 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 
 - **서버가 아닌 라이브러리:** FastAPI·캐시·스케줄러를 걷어내고 라이브러리로 바꿨습니다([kiwoom-client](https://github.com/younghwan91/kiwoom-client), [krx-news-client](https://github.com/younghwan91/krx-news-client)와 같은 구조입니다).
 - **실패를 구분하는 설계:** DART 일한도 소진은 `DartQuotaExceededError` 예외로, 공시 없음은 `None`으로 돌려줍니다. `on_status` 콜백을 넘기면 반환 타입을 바꾸지 않고 DART status 코드(013, 010, 800, 900)를 받아볼 수 있습니다.
-- **막힌 경로의 투명한 공개:** KRX 경로가 조용히 빈 리스트를 내는 현상을 숨기지 않고 [docs/krx-blocked.md](docs/krx-blocked.md)에 코드 추적까지 기록했습니다.
+- **막힌 경로의 투명한 공개:** KRX 경로가 막힌 것을 빈 결과로 숨기지 않고 `KrxBlockedError`로 알리며, [docs/krx-blocked.md](docs/krx-blocked.md)에 코드 추적까지 기록했습니다.
 
 ## 주의할 점
 
-- **KRX 경로 차단(2026-08 실측):** KRX가 로그인을 걸어 `KrxScraper`가 예외 없이 빈 리스트를 돌려줍니다. 시세·PER·PBR 같은 종목별 투자지표는 `NaverScraper`를 사용하세요([docs/krx-blocked.md](docs/krx-blocked.md)).
+- **KRX 경로 차단(2026-12 실측):** KRX가 자동 수집을 막아 `KrxScraper`는 `KrxBlockedError`를 냅니다. 시세·PER·PBR 같은 종목별 투자지표는 `NaverScraper`를 사용하세요([docs/krx-blocked.md](docs/krx-blocked.md)).
 - **누락 수치 처리:** 소스가 항목을 주지 않으면 값을 지어내지 않고 `None`으로 비워 둡니다.
 - **DART `corp_code` 캐시:** 첫 호출에서 전체 매핑을 내려받아 인스턴스에 24시간 캐시하므로 여러 종목을 조회할 때는 인스턴스를 재사용하세요.
 

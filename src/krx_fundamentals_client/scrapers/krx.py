@@ -5,6 +5,8 @@ import io
 import logging
 from datetime import datetime, timedelta
 
+import httpx
+
 from krx_fundamentals_client.models.schemas import (
     InvestmentRatio,
     Market,
@@ -19,6 +21,20 @@ logger = logging.getLogger(__name__)
 OTP_URL = "http://data.krx.co.kr/comm/fileDn/GenerateOTP/generate.cmd"
 DOWNLOAD_URL = "http://data.krx.co.kr/comm/fileDn/download_csv/download.cmd"
 REFERER = "http://data.krx.co.kr/contents/MDC/MDI/mdiLoader"
+_BLOCKED_HINT = (
+    "KRX 정보데이터시스템이 자동 수집을 막아 데이터를 주지 않습니다({why}). "
+    "종목별 PER·PBR·시가총액은 NaverScraper 를 쓰세요. "
+    "https://github.com/younghwan91/krx-fundamentals-client/blob/main/docs/krx-blocked.md"
+)
+
+class KrxBlockedError(RuntimeError):
+    """KRX 가 자동 수집을 막아 데이터를 주지 않는다.
+
+    차단 모습이 바뀌어 왔다: 2026-08 에는 OTP 응답이 ``LOGOUT`` 이었고(예외 없이 빈 결과가 나와
+    "종목 없음"과 구별되지 않았다), 2026-12 에는 OTP 는 나오지만 CSV 다운로드가 403 이다.
+    종목별 투자지표는 ``NaverScraper`` 로 받는다. 추적 기록: docs/krx-blocked.md
+    """
+
 
 MARKET_CODE = {
     Market.KOSPI: "STK",
@@ -75,17 +91,26 @@ class KrxScraper(BaseScraper):
             headers={"Referer": REFERER},
         )
         otp = resp.text.strip()
+        if otp == "LOGOUT":
+            raise KrxBlockedError(_BLOCKED_HINT.format(why="OTP 응답 LOGOUT"))
         if not otp or len(otp) > 500:
             raise ValueError(f"Unexpected OTP response (len={len(otp)})")
         return otp
 
     async def _download_csv(self, otp: str) -> str:
         """Step 2: exchange the OTP for CSV data."""
-        resp = await self.fetch_post(
-            DOWNLOAD_URL,
-            data={"code": otp},
-            headers={"Referer": REFERER},
-        )
+        try:
+            resp = await self.fetch_post(
+                DOWNLOAD_URL,
+                data={"code": otp},
+                headers={"Referer": REFERER},
+            )
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (401, 403):
+                raise KrxBlockedError(
+                    _BLOCKED_HINT.format(why=f"CSV 다운로드 {e.response.status_code}")
+                ) from e
+            raise
         return _decode_csv(resp.content)
 
     async def _fetch_stat_csv(
@@ -220,11 +245,9 @@ class KrxScraper(BaseScraper):
         point-in-time(생존편향 없는) 유니버스와 '시가총액 대비 수급 비율' 피처의
         분모를 구성할 수 있다 — **소스가 살아 있다면.**
 
-        ⛔ **2026-08 현재 이 경로는 막혀 있다.** KRX 가 MDCSTAT 계열에 회원 로그인을
-        걸면서 OTP 발급이 토큰 대신 문자열 ``LOGOUT`` 을 돌려준다. :meth:`_get_otp`
-        는 비었는지와 500자 초과인지만 보므로 6자짜리 ``LOGOUT`` 이 정상 OTP 로
-        통과하고, 빈 CSV 를 받아 **예외 없이 빈 dict 를 반환한다.** 즉 실패가
-        "상장주식수가 없는 날" 과 구별되지 않는다.
+        ⛔ **이 경로는 막혀 있다(2026-08·2026-12 실측)** — :class:`KrxBlockedError` 를 낸다.
+        예전에는 막힌 것이 빈 dict 로 나와 "상장주식수가 없는 날" 과 구별되지 않았다
+        (docs/krx-blocked.md).
 
         예전 docstring 은 "인증 없이 전 종목을 한 번에 받을 수 있다" 고 적고
         있었다 — 이 메서드를 새로 쓰는 사람이 가장 먼저 읽고 가장 크게 속는
