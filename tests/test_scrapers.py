@@ -582,9 +582,10 @@ async def test_base_scraper_make_id_deterministic():
 
 
 async def test_base_scraper_make_id_unique():
-    id1 = BaseScraper.make_id("dart", "005930")
-    id2 = BaseScraper.make_id("dart", "000660")
-    id3 = BaseScraper.make_id("krx", "005930")
+    with pytest.deprecated_call():
+        id1 = BaseScraper.make_id("dart", "005930")
+        id2 = BaseScraper.make_id("dart", "000660")
+        id3 = BaseScraper.make_id("krx", "005930")
     assert id1 != id2
     assert id1 != id3
 
