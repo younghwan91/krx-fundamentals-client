@@ -67,6 +67,46 @@ def test_screen_stocks_by_per_range_excludes_missing_values():
     assert [r.ticker for r in result] == ["005930"]
 
 
+# PBR·ROE·시가총액이 모두 비어 있는 종목. 필터를 걸면 빠져야 한다.
+_MISSING = InvestmentRatio(ticker="999999", name="값없음", market=Market.KOSPI)
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        # 경계값과 같은 종목은 통과한다 (pbr 2.0, roe 10.0, market_cap 100000.0)
+        ({"pbr_min": 2.0}, ["000660", "035420"]),
+        ({"pbr_max": 2.0}, ["005930", "000660"]),
+        ({"pbr_min": 1.5, "pbr_max": 2.5}, ["000660"]),
+        ({"roe_min": 10.0}, ["005930", "035420"]),
+        ({"roe_max": 10.0}, ["000660", "035420"]),
+        ({"roe_min": 9.0, "roe_max": 12.0}, ["035420"]),
+        ({"market_cap_min": 100000.0}, ["005930", "000660"]),
+    ],
+    ids=["pbr_min", "pbr_max", "pbr_range", "roe_min", "roe_max", "roe_range", "market_cap_min"],
+)
+def test_screen_stocks_by_pbr_roe_market_cap_excludes_missing_values(filters, expected):
+    result = screen_stocks([*_RATIOS, _MISSING], **filters)
+    assert [r.ticker for r in result] == expected
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        # per_max 만이면 005930, roe_min 만이면 005930·035420(NAVER 는 PER 없음)
+        ({"per_max": 15.0, "roe_min": 10.0}, ["005930"]),
+        # pbr_max 만이면 005930·000660, roe_min 만이면 005930·035420 — 둘 다 만족하는 건 005930 뿐
+        ({"pbr_max": 2.0, "roe_min": 10.0}, ["005930"]),
+        # market_cap_min 만이면 005930·000660, roe_max 만이면 000660·035420
+        ({"market_cap_min": 100000.0, "roe_max": 10.0}, ["000660"]),
+    ],
+    ids=["per_roe", "pbr_roe", "market_cap_roe"],
+)
+def test_screen_stocks_combined_filters_must_all_match(filters, expected):
+    result = screen_stocks([*_RATIOS, _MISSING], **filters)
+    assert [r.ticker for r in result] == expected
+
+
 def test_screen_stocks_by_sector_requires_companies():
     result = screen_stocks(_RATIOS, sector="반도체", companies=_COMPANIES)
     assert {r.ticker for r in result} == {"005930", "000660"}
