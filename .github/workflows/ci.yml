@@ -6,16 +6,36 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+# PR 에 새 커밋을 올리면 같은 PR 의 이전 실행을 취소한다. main 푸시는 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# 서드파티 액션은 커밋 SHA 로 고정한다(태그는 움직일 수 있다). 주석이 원래 태그다.
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: "3.12"
       - run: pip install ruff==0.16.2  # 핀 없으면 새 릴리스가 무관한 커밋의 CI를 깬다
       - run: ruff check src/ tests/
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      # mypy 도 ruff 처럼 핀한다. 설정은 pyproject.toml [tool.mypy] (files = src)
+      - run: pip install -e ".[dev]" mypy==1.15.0
+      - run: mypy
 
   test:
     # 잡 이름을 "test (3.11)" 꼴로 유지한다 — 브랜치 규칙의 필수 체크가 이 이름을 본다
@@ -30,8 +50,8 @@ jobs:
           - os: windows-latest
             python-version: "3.12"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
