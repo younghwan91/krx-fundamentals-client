@@ -788,3 +788,11 @@ async def test_krx_blocked_raises(call, mode):
     scraper.fetch_post = AsyncMock(side_effect=_krx_post(mode))
     with pytest.raises(KrxBlockedError, match="NaverScraper"):
         await call(scraper)
+
+
+def test_consensus_scraper_exported_at_top_level():
+    import krx_fundamentals_client as k
+    from krx_fundamentals_client.scrapers.naver import NaverConsensusScraper
+
+    assert k.NaverConsensusScraper is NaverConsensusScraper
+    assert "NaverConsensusScraper" in k.__all__

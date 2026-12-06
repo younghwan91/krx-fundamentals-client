@@ -202,7 +202,7 @@ asyncio.run(main())
 
 ```python
 import asyncio
-from krx_fundamentals_client.scrapers.naver import NaverConsensusScraper
+from krx_fundamentals_client import NaverConsensusScraper
 
 async def main():
     naver = NaverConsensusScraper()
