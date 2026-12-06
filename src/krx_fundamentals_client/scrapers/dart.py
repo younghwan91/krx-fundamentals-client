@@ -43,6 +43,14 @@ logger = logging.getLogger(__name__)
 
 #: DART 응답 status. 일한도 소진 시 이 값이 온다.
 QUOTA_EXHAUSTED_STATUS = "020"
+#: ``hyslrSttus`` 가 목록 끝에 붙이는 합계 행의 이름(공백 제거 후).
+_SHAREHOLDER_TOTAL_NAMES = frozenset({"계", "합계", "총계"})
+#: ``on_status`` 로 알리는 이 라이브러리 고유 status — 재시도 뒤에도 요청이 실패했다.
+#: DART 숫자 코드와 겹치지 않게 영문으로 둔다.
+TRANSPORT_FAILURE_STATUS = "transport"
+#: ``on_status`` 로 알리는 이 라이브러리 고유 status — 응답 본문이 JSON 객체가 아니다
+#: (점검·방화벽 HTML 등).
+INVALID_JSON_STATUS = "invalid_json"
 
 #: corpCode 매핑을 다시 받는 주기. 값의 출처는 ``config.DART_LIMITS`` 다.
 CORP_MAP_TTL: timedelta = DART_LIMITS.corp_map_ttl
@@ -58,7 +66,16 @@ class DartQuotaExceededError(Exception):
     데이터가 없었다"(그 외 실패 status, 조용히 빈 값 반환)와 "한도 초과로
     못 가져왔다"를 구분할 수 있도록 별도 예외로 알린다 — 둘 다 빈 값으로
     뭉개면 재무제표 수집 파이프라인에 조용한 결측이 생긴다.
+
+    Attributes:
+        partial: 한도가 떨어지기 전까지 받은 결과. ``fetch_financials_batch`` 는
+            ``{종목코드: FinancialStatement | None}``, 동기 헬퍼(``get_financials``·
+            ``get_dividends``)는 받은 연도의 모델 리스트. 받은 것이 없거나 단건
+            메서드에서 났으면 None.
     """
+
+    partial: Any = None
+
 
 REPORT_CODE: dict[ReportType, str] = {
     ReportType.ANNUAL: "11011",
@@ -591,6 +608,68 @@ class DartScraper(BaseScraper):
     # 2. Company Info (기업개황)
     # ------------------------------------------------------------------
 
+    async def _get_json(
+        self,
+        endpoint: str,
+        params: dict[str, str],
+        context: str,
+        on_status: Callable[[str, str], None] | None = None,
+    ) -> dict[str, Any] | None:
+        """DART 엔드포인트를 불러 JSON 객체를 돌려준다. 실패를 "공시 없음"과 섞지 않는다.
+
+        재시도 뒤에도 요청이 실패하면 :data:`TRANSPORT_FAILURE_STATUS`, 본문이 JSON
+        객체가 아니면 :data:`INVALID_JSON_STATUS` 를 ``on_status`` 로 알리고 경고 로그를
+        남긴다. 로그에는 URL(API 키)을 넣지 않는다.
+
+        Args:
+            endpoint: ``base_url`` 뒤에 붙일 경로 (예: ``"company.json"``).
+            params: ``crtfc_key`` 를 뺀 쿼리 파라미터.
+            context: 로그와 ``on_status`` 에 넘길 호출 설명.
+            on_status: 실패 status 를 ``(status, context)`` 로 받을 콜백.
+
+        Returns:
+            응답 JSON 객체. 요청이 실패하거나 본문이 JSON 객체가 아니면 None.
+            DART status 검사는 하지 않는다(:meth:`_check_response` 의 몫).
+        """
+        try:
+            resp = await self.fetch(
+                f"{self.base_url}/{endpoint}", params={"crtfc_key": self.api_key, **params}
+            )
+        except Exception as e:
+            self._report_failure(
+                TRANSPORT_FAILURE_STATUS, context, describe_http_error(e), on_status
+            )
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            self._report_failure(
+                INVALID_JSON_STATUS, context, f"HTTP {resp.status_code}", on_status
+            )
+            return None
+        return data
+
+    @staticmethod
+    def _report_failure(
+        status: str,
+        context: str,
+        detail: str,
+        on_status: Callable[[str, str], None] | None,
+    ) -> None:
+        """요청 실패를 경고 로그와 ``on_status`` 콜백으로 알린다.
+
+        Args:
+            status: :data:`TRANSPORT_FAILURE_STATUS` 또는 :data:`INVALID_JSON_STATUS`.
+            context: 호출 설명.
+            detail: URL 이 없는 오류 요약 (예: ``"HTTP 500"``).
+            on_status: 있으면 ``(status, context)`` 로 부른다.
+        """
+        logger.warning("[dart] %s — %s: %s", context, status, detail)
+        if on_status is not None:
+            on_status(status, context)
+
     async def fetch_company(self, ticker: str) -> Company | None:
         """``company.json`` 으로 기업개황을 가져온다.
 
@@ -611,20 +690,9 @@ class DartScraper(BaseScraper):
         if not corp_code:
             return None
 
-        url = f"{self.base_url}/company.json"
-        try:
-            resp = await self.fetch(
-                url,
-                params={"crtfc_key": self.api_key, "corp_code": corp_code},
-            )
-        except Exception as e:
-            logger.warning(
-                "[dart] Failed to fetch company info for %s: %s", ticker, describe_http_error(e)
-            )
-            return None
-
-        data = resp.json()
-        if not self._check_response(data, f"company({ticker})"):
+        context = f"company({ticker})"
+        data = await self._get_json("company.json", {"corp_code": corp_code}, context)
+        if data is None or not self._check_response(data, context):
             return None
 
         corp_cls = data.get("corp_cls", "")
@@ -684,28 +752,14 @@ class DartScraper(BaseScraper):
         if not corp_code:
             return None
 
-        reprt_code = REPORT_CODE[report_type]
-        url = f"{self.base_url}/fnlttSinglAcnt.json"
-        try:
-            resp = await self.fetch(
-                url,
-                params={
-                    "crtfc_key": self.api_key,
-                    "corp_code": corp_code,
-                    "bsns_year": str(year),
-                    "reprt_code": reprt_code,
-                },
-            )
-        except Exception as e:
-            logger.warning(
-                "[dart] Failed to fetch financials for %s/%d/%s: %s",
-                ticker, year, report_type, describe_http_error(e),
-            )
-            return None
-
-        data = resp.json()
         context = f"financials({ticker},{year},{report_type})"
-        if not self._check_response(data, context, on_status=on_status):
+        params = {
+            "corp_code": corp_code,
+            "bsns_year": str(year),
+            "reprt_code": REPORT_CODE[report_type],
+        }
+        data = await self._get_json("fnlttSinglAcnt.json", params, context, on_status)
+        if data is None or not self._check_response(data, context, on_status=on_status):
             return None
 
         values = _parse_financial_rows(data.get("list", []))
@@ -746,7 +800,7 @@ class DartScraper(BaseScraper):
 
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
-                앞선 청크의 결과는 버려진다.
+                앞선 청크까지 받은 결과는 예외의 ``partial`` 에 담긴다.
         """
         result: dict[str, FinancialStatement | None] = dict.fromkeys(tickers, None)
         if not self._check_api_key():
@@ -764,27 +818,21 @@ class DartScraper(BaseScraper):
             if not corp_to_ticker:
                 continue
 
-            url = f"{self.base_url}/fnlttMultiAcnt.json"
-            try:
-                resp = await self.fetch(
-                    url,
-                    params={
-                        "crtfc_key": self.api_key,
-                        "corp_code": ",".join(corp_to_ticker),
-                        "bsns_year": str(year),
-                        "reprt_code": reprt_code,
-                    },
-                )
-            except Exception as e:
-                logger.warning(
-                    "[dart] Failed to fetch financials batch (%d tickers, %d/%s): %s",
-                    len(batch), year, report_type, describe_http_error(e),
-                )
-                continue
-
-            data = resp.json()
             context = f"financials_batch({year},{report_type})"
-            if not self._check_response(data, context, on_status=on_status):
+            params = {
+                "corp_code": ",".join(corp_to_ticker),
+                "bsns_year": str(year),
+                "reprt_code": reprt_code,
+            }
+            data = await self._get_json("fnlttMultiAcnt.json", params, context, on_status)
+            if data is None:
+                continue  # 이 청크만 건너뛰고 앞뒤 청크 결과는 남긴다
+            try:
+                ok = self._check_response(data, context, on_status=on_status)
+            except DartQuotaExceededError as e:
+                e.partial = result
+                raise
+            if not ok:
                 continue
 
             by_corp: dict[str, list[dict[str, Any]]] = {}
@@ -826,7 +874,8 @@ class DartScraper(BaseScraper):
 
         Returns:
             처음 값이 잡힌 보고서의 발행주식수. API 키가 없거나, corp_code 를 못
-            찾거나, 네 보고서 모두 요청 실패·실패 status·보통주 행 판정 실패면 None.
+            찾거나, 네 보고서 모두 실패 status·보통주 행 판정 실패면 None. 요청 자체가
+            실패하면(전송 오류·JSON 아님) 다른 보고서로 넘어가지 않고 바로 None.
 
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
@@ -835,27 +884,18 @@ class DartScraper(BaseScraper):
         if not corp_code:
             return None
 
-        url = f"{self.base_url}/stockTotqySttus.json"
         for report_type in SHARES_REPORT_FALLBACK:
-            try:
-                resp = await self.fetch(
-                    url,
-                    params={
-                        "crtfc_key": self.api_key,
-                        "corp_code": corp_code,
-                        "bsns_year": str(year),
-                        "reprt_code": REPORT_CODE[report_type],
-                    },
-                )
-            except Exception as e:
-                logger.warning(
-                    "[dart] Failed to fetch shares outstanding for %s/%d/%s: %s",
-                    ticker, year, report_type, describe_http_error(e),
-                )
-                continue
-
-            data = resp.json()
             context = f"shares_outstanding({ticker},{year},{report_type})"
+            params = {
+                "corp_code": corp_code,
+                "bsns_year": str(year),
+                "reprt_code": REPORT_CODE[report_type],
+            }
+            data = await self._get_json("stockTotqySttus.json", params, context, on_status)
+            if data is None:
+                # 요청 실패를 "이 보고서엔 없음"으로 보고 다음 보고서로 넘어가면
+                # 다른 기간의 값을 정답처럼 돌려준다 — 여기서 멈춘다.
+                return None
             if not self._check_response(data, context, on_status=on_status):
                 continue
 
@@ -899,26 +939,10 @@ class DartScraper(BaseScraper):
             return None
 
         # 배당에 관한 사항: alotMatter.json (alotDvdnd.json 은 존재하지 않는 URL — status 101)
-        url = f"{self.base_url}/alotMatter.json"
-        try:
-            resp = await self.fetch(
-                url,
-                params={
-                    "crtfc_key": self.api_key,
-                    "corp_code": corp_code,
-                    "bsns_year": str(year),
-                    "reprt_code": "11011",
-                },
-            )
-        except Exception as e:
-            logger.warning(
-                "[dart] Failed to fetch dividends for %s/%d: %s",
-                ticker, year, describe_http_error(e),
-            )
-            return None
-
-        data = resp.json()
-        if not self._check_response(data, f"dividends({ticker},{year})"):
+        context = f"dividends({ticker},{year})"
+        params = {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": "11011"}
+        data = await self._get_json("alotMatter.json", params, context)
+        if data is None or not self._check_response(data, context):
             return None
 
         items: list[dict[str, Any]] = data.get("list", [])
@@ -950,33 +974,17 @@ class DartScraper(BaseScraper):
         if not corp_code:
             return []
 
-        url = f"{self.base_url}/hyslrSttus.json"
-        try:
-            resp = await self.fetch(
-                url,
-                params={
-                    "crtfc_key": self.api_key,
-                    "corp_code": corp_code,
-                    "bsns_year": str(year),
-                    "reprt_code": "11011",
-                },
-            )
-        except Exception as e:
-            logger.warning(
-                "[dart] Failed to fetch shareholders for %s/%d: %s",
-                ticker, year, describe_http_error(e),
-            )
-            return []
-
-        data = resp.json()
-        if not self._check_response(data, f"shareholders({ticker},{year})"):
+        context = f"shareholders({ticker},{year})"
+        params = {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": "11011"}
+        data = await self._get_json("hyslrSttus.json", params, context)
+        if data is None or not self._check_response(data, context):
             return []
 
         results: list[Shareholder] = []
         for item in data.get("list", []):
             name = (item.get("nm") or "").strip()
-            if not name:
-                continue
+            if not name or name.replace(" ", "") in _SHAREHOLDER_TOTAL_NAMES:
+                continue  # 합계 행을 주주로 넣으면 지분율을 두 번 센다
             results.append(
                 Shareholder(
                     ticker=ticker,
@@ -1013,26 +1021,10 @@ class DartScraper(BaseScraper):
         if not corp_code:
             return []
 
-        url = f"{self.base_url}/exctvSttus.json"
-        try:
-            resp = await self.fetch(
-                url,
-                params={
-                    "crtfc_key": self.api_key,
-                    "corp_code": corp_code,
-                    "bsns_year": str(year),
-                    "reprt_code": "11011",
-                },
-            )
-        except Exception as e:
-            logger.warning(
-                "[dart] Failed to fetch executives for %s/%d: %s",
-                ticker, year, describe_http_error(e),
-            )
-            return []
-
-        data = resp.json()
-        if not self._check_response(data, f"executives({ticker},{year})"):
+        context = f"executives({ticker},{year})"
+        params = {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": "11011"}
+        data = await self._get_json("exctvSttus.json", params, context)
+        if data is None or not self._check_response(data, context):
             return []
 
         results: list[Executive] = []

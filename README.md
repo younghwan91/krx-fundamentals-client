@@ -102,7 +102,7 @@ fs = to_dataframe(get_financials("삼성전자", range(2021, 2026), api_key="...
 print(ratios[["name", "price", "per", "pbr", "dividend_yield"]])
 ```
 
-종목명이 여러 종목에 걸리면(예: `"삼성"`) 아무거나 고르지 않고 후보와 함께 `StockNotFoundError`를, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`를 냅니다. 배당 이력은 `get_dividends`입니다. [Colab 노트북](examples/quickstart.ipynb)에 실행 결과가 저장돼 있습니다.
+종목명이 여러 종목에 걸리면(예: `"삼성"`) 아무거나 고르지 않고 후보와 함께 `StockNotFoundError`를, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`를 냅니다. 여러 종목의 재무제표는 `get_financials(["삼성전자", "000660"], ...)`처럼 한 번에 넘기세요. 종목 목록을 한 번만 받고 연도마다 DART 호출 한 번으로 끝납니다. 배당 이력은 `get_dividends`입니다. [Colab 노트북](examples/quickstart.ipynb)에 실행 결과가 저장돼 있습니다.
 
 ### async 앱에서
 
@@ -140,7 +140,7 @@ asyncio.run(main())
 - **단일 Pydantic 모델:** `Company`, `FinancialStatement`, `SharesOutstanding`, `InvestmentRatio`, `Dividend`, `Shareholder`, `Executive`, `SectorOverview`를 `krx_fundamentals_client`에서 바로 import합니다([`models/schemas.py`](src/krx_fundamentals_client/models/schemas.py)).
 - **스크리닝·랭킹:** `screen_stocks`와 `rank_stocks`(`RankingMetric`)는 `list[InvestmentRatio]`를 받아 그 자리에서 거르고 정렬하는 순수 함수입니다.
 - **동기 헬퍼와 DataFrame:** `get_ratios`·`get_financials`·`get_dividends`는 `await` 없이 종목명이나 코드로 받고, `to_dataframe`은 결과를 pandas DataFrame으로 바꿉니다(`[pandas]` 설치 시).
-- **서버 없는 경량 클라이언트:** 의존성은 `httpx`, `beautifulsoup4`, `lxml`, `pydantic` 넷뿐이며 상태와 저장은 호출자가 맡습니다.
+- **서버 없는 경량 클라이언트:** 의존성은 `httpx`, `pydantic` 둘뿐이며 상태와 저장은 호출자가 맡습니다.
 
 ## 사용 예
 
@@ -283,7 +283,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 ## 왜 이렇게 만들었나
 
 - **서버가 아닌 라이브러리:** FastAPI·캐시·스케줄러를 걷어내고 라이브러리로 바꿨습니다([kiwoom-client](https://github.com/younghwan91/kiwoom-client), [krx-news-client](https://github.com/younghwan91/krx-news-client)와 같은 구조입니다).
-- **실패를 구분하는 설계:** DART 일한도 소진은 `DartQuotaExceededError` 예외로, 공시 없음은 `None`으로 돌려줍니다. `on_status` 콜백을 넘기면 반환 타입을 바꾸지 않고 DART status 코드(013, 010, 800, 900)를 받아볼 수 있습니다.
+- **실패를 구분하는 설계:** DART 일한도 소진은 `DartQuotaExceededError` 예외로, 공시 없음은 `None`으로 돌려줍니다. `on_status` 콜백을 넘기면 반환 타입을 바꾸지 않고 DART status 코드(013, 010, 800, 900)와 요청 실패(`transport`·`invalid_json`)를 받아볼 수 있습니다. 한도가 중간에 떨어지면 그때까지 받은 결과가 예외의 `partial`에 남습니다.
 - **막힌 경로의 투명한 공개:** KRX 경로가 막힌 것을 빈 결과로 숨기지 않고 `KrxBlockedError`로 알리며, [docs/krx-blocked.md](docs/krx-blocked.md)에 코드 추적까지 기록했습니다.
 
 ## 주의할 점
@@ -292,6 +292,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 - **누락 수치 처리:** 소스가 항목을 주지 않으면 값을 지어내지 않고 `None`으로 비워 둡니다.
 - **DART `corp_code` 캐시:** 첫 호출에서 전체 매핑을 내려받아 인스턴스에 24시간 캐시하므로 여러 종목을 조회할 때는 인스턴스를 재사용하세요.
 - **로그와 API 키:** DART는 키를 URL 쿼리로 받습니다. 이 라이브러리의 로그에는 URL을 남기지 않지만, `httpx` 로거는 INFO 수준에서 요청 URL을 그대로 찍습니다. 로그를 모으는 환경이라면 `logging.getLogger("httpx").setLevel(logging.WARNING)`으로 낮추세요.
+- **CLI 출력 인코딩:** 한글을 못 쓰는 출력(영어 Windows 의 리다이렉트·파이프, cp1252)이면 CLI 가 UTF-8 로 씁니다. 그래서 `> out.csv` 로 받은 파일은 UTF-8 입니다.
 
 ## 설정
 
