@@ -141,6 +141,7 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 - **Optional numeric fields:** When a source does not provide an item, it stays `None` rather than being invented.
 - **DART `corp_code` cache:** The first call downloads the full mapping once and caches it on the instance for 24 hours, so reuse one scraper across tickers.
 - **Logs and the API key:** DART takes the key as a URL query parameter. This library keeps URLs out of its own logs, but the `httpx` logger prints request URLs at INFO. If you collect logs, lower it with `logging.getLogger("httpx").setLevel(logging.WARNING)`.
+- **One instance per event loop:** Use a scraper in a single event loop. Reusing one instance across two `asyncio.run` calls fails with "Event loop is closed"; create a new one per loop.
 - **CLI output encoding:** When stdout or stderr cannot encode Korean (redirects and pipes on English Windows use cp1252), the CLI switches them to UTF-8, so a file written with `> out.csv` is UTF-8.
 
 ## Configuration
