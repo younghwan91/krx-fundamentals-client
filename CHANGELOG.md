@@ -12,6 +12,7 @@
 - 이름 있는 결과 튜플 `SearchHit`(`NaverScraper.search` 원소), `ConsensusSnapshot`(`fetch_consensus`), `EpsEstimate`(`fetch_estimate`): `hit.code`·`snap.target_price_mean`·`est.fwd_eps` 처럼 이름으로 읽습니다. 튜플이라 예전처럼 풀어 쓰거나 `(None, None, None)` 과 비교하는 코드도 그대로 동작합니다.
 
 ### 바뀐 동작
+- 쓰지 않던 필수 의존성 `beautifulsoup4`·`lxml` 을 뺐습니다. 이제 `httpx`·`pydantic` 둘만 설치됩니다 (#37).
 - `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403, OTP·다운로드 단계의 401/403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.
 
 ### 폐기 예고
