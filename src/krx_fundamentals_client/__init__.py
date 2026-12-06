@@ -1,5 +1,11 @@
 """krx-fundamentals-client — 국내 기업 펀더멘탈 Python 클라이언트 라이브러리."""
 
+from krx_fundamentals_client.easy import (
+    StockNotFoundError,
+    get_dividends,
+    get_financials,
+    get_ratios,
+)
 from krx_fundamentals_client.models.schemas import (
     Company,
     Dividend,
@@ -36,6 +42,10 @@ __all__ = [
     "SectorOverview",
     "Shareholder",
     "SharesOutstanding",
+    "StockNotFoundError",
+    "get_dividends",
+    "get_financials",
+    "get_ratios",
     "rank_stocks",
     "screen_stocks",
 ]

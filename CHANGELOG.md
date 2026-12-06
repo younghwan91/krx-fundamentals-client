@@ -1,5 +1,14 @@
 # Changelog
 
+## 다음 버전
+
+### 추가
+- 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`.
+
+### 고침
+- CLI: 출력 인코딩이 막대 글자(█░)를 못 쓰는 경우(Windows cp949 리다이렉트) `UnicodeEncodeError` 대신 ASCII 막대로 출력합니다.
+- CLI: 종목명 일치 판정에서 대소문자를 무시합니다(`sk하이닉스`).
+
 ## 0.2.0 — 2026-11-27
 
 첫 PyPI 배포입니다.

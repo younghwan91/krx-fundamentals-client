@@ -70,6 +70,15 @@ async def test_resolve_prefers_exact_name():
     assert await cli.resolve(naver, "없는종목") is None
 
 
+async def test_resolve_exact_name_ignores_case():
+    naver = NaverScraper()
+    naver.search = AsyncMock(return_value=[
+        ("0162Z0", "RISE 삼성전자SK하이닉스채권혼합50", Market.KOSPI),
+        ("000660", "SK하이닉스", Market.KOSPI),
+    ])
+    assert await cli.resolve(naver, "sk하이닉스") == "000660"
+
+
 async def test_naver_search_parses_and_drops_foreign():
     naver = NaverScraper()
     resp = MagicMock()

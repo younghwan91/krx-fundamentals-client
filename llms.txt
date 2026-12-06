@@ -6,7 +6,8 @@ Install `pip install git+https://github.com/younghwan91/krx-fundamentals-client`
 
 Rules for writing code against this library:
 
-- Everything is async: `await DartScraper(api_key=...).fetch_financials("005930", 2024)`. In a script wrap it in `asyncio.run(main())`.
+- Simplest path (sync, works in Jupyter/Colab where `asyncio.run` fails): `get_ratios(["삼성전자", "000660"])` -> `list[InvestmentRatio]` (no key); `get_financials("삼성전자", range(2021, 2026), api_key=...)` -> `list[FinancialStatement]`; `get_dividends(stock, years, api_key=...)`. Names resolve via Naver search; an unknown or ambiguous name raises `StockNotFoundError` (`.query`, `.candidates`); years without a filing are skipped.
+- The scrapers themselves are async: `await DartScraper(api_key=...).fetch_financials("005930", 2024)`. In a script wrap it in `asyncio.run(main())`; in a notebook use top-level `await` or the sync helpers above.
 - The library does not read environment variables. Pass the key yourself: `DartScraper(api_key=...)` (free key from https://opendart.fss.or.kr; `examples/` read `DART_API_KEY`). Never hard-code or print keys. `NaverScraper()` needs no key.
 - `DartScraper`: `fetch_company`, `fetch_financials(ticker, year)` (annual report, consolidated first, falls back to separate), `fetch_financials_batch` (up to 100 tickers per call), `fetch_dividends`, shares outstanding, shareholders, executives.
 - `NaverScraper().fetch_stock_info("005930")` returns one `InvestmentRatio` (price, market cap, PER, PBR, EPS, BPS, dividend yield). ROE and debt ratio are not provided and stay `None`.
