@@ -1,6 +1,8 @@
 # Changelog
 
-## 다음 버전
+## 0.3.0 — 2026-12-07
+
+첫 PyPI 배포입니다. 0.2.0 은 준비만 하고 배포하지 않아 그 내용도 여기 담았습니다.
 
 ### 추가
 - `NaverScraper.fetch_batch(tickers, concurrency=...)`: 여러 종목을 함께 진행합니다. 배치가 보내는 요청의 시작 간격은 `min_delay` 이상으로 유지돼 겹치는 것은 응답 대기뿐이고, 결과는 입력 순서를 따릅니다. 기본 1은 지금처럼 순차입니다. 호출자가 한 인스턴스를 직접 `gather` 로 나눠 쓰는 경우는 지금처럼 요청마다 따로 쉽니다 (#42).
@@ -14,6 +16,8 @@
 - CLI `--csv`(표 대신 CSV)와 `--financials N`(DART 재무제표 최근 N개 사업연도의 매출·영업이익·순이익·부채비율, 환경변수 `DART_API_KEY` 필요). 애매한 종목명은 아무거나 고르지 않고 후보를 보여 줍니다.
 - `HttpConfig`: 스크레이퍼마다 요청 지연·타임아웃·재시도를 한 번에 넘깁니다(`DartScraper(api_key=..., http=HttpConfig(0.5, 1.5))`, `NaverScraper(http=...)`). 범위를 벗어난 값은 만들 때 `ValueError`, 지금 적용값은 `scraper.http_config`. 기본값은 바뀌지 않았고 `naver.min_delay = 0.1` 처럼 속성을 직접 바꾸는 방법도 그대로입니다. 소스별 기본값·URL·DART 캐시 주기는 `krx_fundamentals_client.config` 한곳에 모았습니다.
 - 이름 있는 결과 튜플 `SearchHit`(`NaverScraper.search` 원소), `ConsensusSnapshot`(`fetch_consensus`), `EpsEstimate`(`fetch_estimate`): `hit.code`·`snap.target_price_mean`·`est.fwd_eps` 처럼 이름으로 읽습니다. 튜플이라 예전처럼 풀어 쓰거나 `(None, None, None)` 과 비교하는 코드도 그대로 동작합니다.
+- `krx-fundamentals` CLI: API 키 없이 종목명이나 6자리 코드로 투자지표(현재가·시가총액·PER·PBR·EPS·BPS·배당수익률·외국인소진율·52주 위치)를 나란히 비교합니다. `--sort per|pbr|dividend|cap`, `--json`.
+- `NaverScraper.search(name)`: 종목명으로 `(종목코드, 종목명, Market)` 목록을 찾습니다.
 
 ### 바뀐 동작
 - 쓰지 않던 필수 의존성 `beautifulsoup4`·`lxml` 을 뺐습니다. 이제 `httpx`·`pydantic` 둘만 설치됩니다 (#37).
@@ -37,16 +41,6 @@
 - CLI: 종목명 일치 판정에서 대소문자를 무시합니다(`sk하이닉스`).
 - DART `corp_code` 목록(수십 MB XML)을 스레드에서 한 원소씩 읽습니다. 받는 동안 이벤트 루프가 멈추지 않고 메모리도 덜 씁니다 (#39).
 - CLI: 영어 Windows 에서 리다이렉트·파이프(cp1252)하면 한글에서 `UnicodeEncodeError` 로 죽던 것을 고쳤습니다. 한글을 못 쓰는 stdout·stderr 는 UTF-8 로 바꿉니다 (#41).
-
-## 0.2.0 — 2026-11-27
-
-첫 PyPI 배포입니다.
-
-### 추가
-- `krx-fundamentals` CLI: API 키 없이 종목명이나 6자리 코드로 투자지표(현재가·시가총액·PER·PBR·EPS·BPS·배당수익률·외국인소진율·52주 위치)를 나란히 비교합니다. `--sort per|pbr|dividend|cap`, `--json`.
-- `NaverScraper.search(name)`: 종목명으로 `(종목코드, 종목명, Market)` 목록을 찾습니다.
-
-### 고침
 - `screen_stocks(market=...)`가 대소문자·`Market` enum을 받습니다. 지원하지 않는 시장은 `ValueError`, 시장 필터를 쓰면 시장 정보가 없는 종목은 뺍니다 (#17, @sogav21).
 - DART 발행주식수: 보통주 라벨 표기 변형과 "의결권이 있는 주식" 표기를 받고, 애매하면 값을 버립니다.
 - DART 배당·네이버 투자지표가 `None`으로만 오던 문제.
