@@ -185,7 +185,7 @@ def main() -> None:
         d = json.loads(DATA_PATH.read_text(encoding="utf-8"))
     else:
         d = asyncio.run(fetch())
-        DATA_PATH.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+        DATA_PATH.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"saved {DATA_PATH.relative_to(ROOT)}: {len(d['statements'])} statements, dividend={'ok' if d['dividend'] else 'none'}, ratio={'ok' if d['ratio'] else 'none'}")
 
     paths = render_both(draw_factory(d), out_dir=str(ROOT / "docs/images"), name="hero", figsize=(12, 5))
