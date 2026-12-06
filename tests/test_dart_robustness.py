@@ -18,6 +18,7 @@ from krx_fundamentals_client.scrapers.dart import (
     DartQuotaExceededError,
     DartScraper,
 )
+from tests.dart_fakes import batch_from
 
 SECRET = "SECRET-KEY-123"
 _URL = "https://opendart.fss.or.kr/api/x.json"
@@ -165,6 +166,7 @@ def test_get_financials_quota_keeps_earlier_years(monkeypatch):
         return FinancialStatement(ticker=ticker, year=year, report_type=report_type)
 
     inst.fetch_financials = AsyncMock(side_effect=fetch)
+    inst.fetch_financials_batch = batch_from(inst)
     monkeypatch.setattr(easy, "DartScraper", lambda api_key: inst)
 
     with pytest.raises(DartQuotaExceededError) as exc:
@@ -186,6 +188,7 @@ def test_cli_financials_prints_fetched_stocks_before_quota(monkeypatch):
         return FinancialStatement(ticker=ticker, year=year, report_type=report_type, revenue=1e12)
 
     inst.fetch_financials = AsyncMock(side_effect=fetch)
+    inst.fetch_financials_batch = batch_from(inst)
     monkeypatch.setattr(easy, "DartScraper", lambda api_key: inst)
     out, err = io.StringIO(), io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)

@@ -92,7 +92,7 @@ fs = to_dataframe(get_financials("삼성전자", range(2021, 2026), api_key="...
 print(ratios[["name", "price", "per", "pbr", "dividend_yield"]])
 ```
 
-An ambiguous name such as `"삼성"` raises `StockNotFoundError` with the candidates instead of picking one, and an empty or wrong DART key raises `DartKeyError` instead of returning an empty list. `get_dividends` returns dividend history. The [notebook](examples/quickstart.ipynb) is saved with its outputs.
+An ambiguous name such as `"삼성"` raises `StockNotFoundError` with the candidates instead of picking one, and an empty or wrong DART key raises `DartKeyError` instead of returning an empty list. Pass several stocks at once, as in `get_financials(["삼성전자", "000660"], ...)`: the company list is downloaded once and each year takes a single DART call. `get_dividends` returns dividend history. The [notebook](examples/quickstart.ipynb) is saved with its outputs.
 
 **Async app**
 

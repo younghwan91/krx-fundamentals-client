@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from krx_fundamentals_client.easy import (
     DartKeyError,
     StockNotFoundError,
+    fetch_financials_by_year,
     is_ticker,
     open_dart,
     resolve_ticker,
@@ -442,21 +443,22 @@ async def run_financials(
     except DartQuotaExceededError:
         print(_QUOTA_MESSAGE, file=sys.stderr)
         return 1
-    found: list[tuple[str, str, list[FinancialStatement]]] = []
     quota_hit = False
     try:
-        for q, code in targets:
-            fetched = [await dart.fetch_financials(code, y) for y in span]
-            found.append((q, code, [fs for fs in fetched if fs is not None]))
-    except DartQuotaExceededError:
-        quota_hit = True  # 그 전에 받은 종목은 아래에서 그대로 출력한다
+        # 연도마다 배치 한 번 — 종목×연도로 부르면 DART 호출이 종목 수만큼 는다
+        statements = await fetch_financials_by_year(dart, [c for _, c in targets], list(span))
+    except DartQuotaExceededError as e:
+        quota_hit = True  # 그 전에 받은 것은 아래에서 그대로 출력한다
+        statements = e.partial if isinstance(e.partial, list) else []
     finally:
         await dart.close()
 
-    for q, code, statements in found:
-        if not statements:
-            missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
-            print(missing, file=sys.stderr)
+    found = [(q, code, [fs for fs in statements if fs.ticker == code]) for q, code in targets]
+    if not quota_hit:  # 한도로 못 받은 종목을 "공시 없음"으로 알리지 않는다
+        for q, code, sts in found:
+            if not sts:
+                missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
+                print(missing, file=sys.stderr)
     found = [f for f in found if f[2]]
     if found:
         if fmt != "table":
