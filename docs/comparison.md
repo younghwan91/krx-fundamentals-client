@@ -61,7 +61,7 @@ OpenDART 는 원본이다. 이 라이브러리의 `DartScraper` 도 결국 같�
 
 ## 이 라이브러리의 한계
 
-- 시세 이력과 전 종목 목록은 없다. KRX 벌크 경로(`KrxScraper`)는 로그인 때문에 **예외 없이 빈 리스트**를 돌려준다([krx-blocked.md](krx-blocked.md)).
+- 시세 이력과 전 종목 목록은 없다. KRX 벌크 경로(`KrxScraper`)는 KRX 가 막아 `KrxBlockedError` 를 낸다([krx-blocked.md](krx-blocked.md)).
 - 네이버 투자지표는 ROE·부채비율 같은 재무비율을 주지 않아 `None` 이다. 재무비율이 필요하면 DART 재무제표로 직접 계산한다.
 - DART 재무제표는 주요 계정 6개와 전년 대비 증감만 담는다.
 - `async` 전용이다. 동기 코드에서는 `asyncio.run(...)` 으로 감싼다.

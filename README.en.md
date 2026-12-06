@@ -110,11 +110,11 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 
 - **A library, not a server:** FastAPI, cache and scheduler were removed in favor of a client library, matching [kiwoom-client](https://github.com/younghwan91/kiwoom-client) and [krx-news-client](https://github.com/younghwan91/krx-news-client).
 - **Explicit failure semantics:** A spent DART daily quota raises `DartQuotaExceededError`, while a missing filing returns `None`. Pass an `on_status` callback to receive raw DART status codes (013, 010, 800, 900) without changing the return type.
-- **Blocked paths documented openly:** The KRX scraper's silent empty list is not hidden; [docs/krx-blocked.md](docs/krx-blocked.md) traces it through the code.
+- **Blocked paths documented openly:** A blocked KRX path raises `KrxBlockedError` instead of hiding behind an empty result; [docs/krx-blocked.md](docs/krx-blocked.md) traces it through the code.
 
 ## Caveats
 
-- **KRX path blocked (measured 2026-08):** KRX put a login in front of its endpoints and `KrxScraper` returns an empty list without raising. Use `NaverScraper` for per-ticker price and valuation ratios ([docs/krx-blocked.md](docs/krx-blocked.md)).
+- **KRX path blocked (measured 2026-12):** KRX blocks automated downloads, so `KrxScraper` raises `KrxBlockedError`. Use `NaverScraper` for per-ticker price and valuation ratios ([docs/krx-blocked.md](docs/krx-blocked.md)).
 - **Optional numeric fields:** When a source does not provide an item, it stays `None` rather than being invented.
 - **DART `corp_code` cache:** The first call downloads the full mapping once and caches it on the instance for 24 hours, so reuse one scraper across tickers.
 

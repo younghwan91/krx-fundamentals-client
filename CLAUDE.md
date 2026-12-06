@@ -16,8 +16,8 @@ uv lock --check                   # uv.lock 은 커밋한다
 
 ## 함정
 
-- **KRX 경로(`KrxScraper`)는 막혀 있다(2026-08 실측).** OTP 가 `LOGOUT` 을 돌려주는데 검사를 통과해 **예외 없이 빈 리스트**가 된다.
-  빈 결과를 "종목 없음"으로 읽지 말 것. 투자지표는 `NaverScraper` 로 부분 대체. 자세한 추적은 `docs/krx-blocked.md`.
+- **KRX 경로(`KrxScraper`)는 막혀 있다(2026-08·2026-12 실측).** 2026-08 은 OTP 가 `LOGOUT`, 2026-12 는 CSV 다운로드가 403(Akamai).
+  둘 다 `KrxBlockedError` 로 올린다 — 차단 모습이 또 바뀌면 빈 결과로 새지 않는지 먼저 본다. 투자지표는 `NaverScraper` 로 부분 대체. 추적은 `docs/krx-blocked.md`.
 - DART 일한도 소진은 `DartQuotaExceededError` 로 구분된다(빈 결과와 섞지 않는다). 키는 `~/git/quant-airflow/.env` 의
   `DART_API_KEY*` 를 Airflow 수집과 같이 쓴다 — 실 API 로 대량 호출은 사용자 확인 후에. 라이브러리는 환경변수를 읽지 않는다
   (`DartScraper(api_key=...)`; `examples/` 만 `DART_API_KEY` 를 읽는다).

@@ -6,6 +6,9 @@
 - 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`.
 - `to_dataframe`: 모델(또는 리스트)을 pandas DataFrame 으로 바꿉니다. 선택 설치 `pip install "krx-fundamentals-client[pandas]"`.
 
+### 바뀐 동작
+- `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.
+
 ### 고침
 - CLI: 출력 인코딩이 막대 글자(█░)를 못 쓰는 경우(Windows cp949 리다이렉트) `UnicodeEncodeError` 대신 ASCII 막대로 출력합니다.
 - CLI: 종목명 일치 판정에서 대소문자를 무시합니다(`sk하이닉스`).
