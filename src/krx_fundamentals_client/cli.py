@@ -18,7 +18,7 @@ import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import NamedTuple
+from typing import NamedTuple, TextIO
 
 from pydantic import BaseModel
 
@@ -263,17 +263,44 @@ async def resolve(naver: NaverScraper, query: str) -> str | None:
     return exact[0] if exact else hits[0][0]
 
 
+def _can_encode(stream: TextIO, text: str) -> bool:
+    """스트림 인코딩으로 ``text`` 를 쓸 수 있는지 본다.
+
+    Args:
+        stream: 검사할 텍스트 스트림.
+        text: 써 볼 문자열.
+
+    Returns:
+        인코딩되면 True. 인코딩을 모르면 ASCII 로 본다.
+    """
+    try:
+        text.encode(getattr(stream, "encoding", None) or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True
+
+
+def ensure_korean_streams() -> None:
+    """한글을 못 쓰는 stdout·stderr 를 UTF-8 로 다시 설정한다.
+
+    영어 Windows 에서 리다이렉트·파이프하면 인코딩이 cp1252 라 한글 종목명·안내에서
+    ``UnicodeEncodeError`` 로 끝난다. 한글을 쓸 수 있는 인코딩(UTF-8·cp949)은 그대로 둔다.
+    ``reconfigure`` 가 없는 스트림(테스트용 ``StringIO`` 등)은 건드리지 않는다.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None and not _can_encode(stream, "가"):
+            stream.flush()
+            reconfigure(encoding="utf-8")
+
+
 def stdout_needs_ascii() -> bool:
     """지금 stdout 인코딩이 막대·구분선 글자를 쓸 수 있는지 본다.
 
     Returns:
         못 쓰면 True (예: Windows cp949 로 리다이렉트). 인코딩을 모르면 ASCII 로 본다.
     """
-    try:
-        "".join(_BLOCKS).encode(sys.stdout.encoding or "ascii")
-    except (UnicodeEncodeError, LookupError):
-        return True
-    return False
+    return not _can_encode(sys.stdout, "".join(_BLOCKS))
 
 
 def print_models(models: Sequence[BaseModel], model: type[BaseModel], fmt: str) -> None:
@@ -518,6 +545,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     fmt = "json" if args.json else "csv" if args.csv else "table"
+    ensure_korean_streams()
     ascii_only = stdout_needs_ascii()
     if args.financials is None:
         return asyncio.run(run(args.stocks, fmt, args.sort, ascii_only=ascii_only))

@@ -292,6 +292,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 - **누락 수치 처리:** 소스가 항목을 주지 않으면 값을 지어내지 않고 `None`으로 비워 둡니다.
 - **DART `corp_code` 캐시:** 첫 호출에서 전체 매핑을 내려받아 인스턴스에 24시간 캐시하므로 여러 종목을 조회할 때는 인스턴스를 재사용하세요.
 - **로그와 API 키:** DART는 키를 URL 쿼리로 받습니다. 이 라이브러리의 로그에는 URL을 남기지 않지만, `httpx` 로거는 INFO 수준에서 요청 URL을 그대로 찍습니다. 로그를 모으는 환경이라면 `logging.getLogger("httpx").setLevel(logging.WARNING)`으로 낮추세요.
+- **CLI 출력 인코딩:** 한글을 못 쓰는 출력(영어 Windows 의 리다이렉트·파이프, cp1252)이면 CLI 가 UTF-8 로 씁니다. 그래서 `> out.csv` 로 받은 파일은 UTF-8 입니다.
 
 ## 설정
 
