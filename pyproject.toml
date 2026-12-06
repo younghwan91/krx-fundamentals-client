@@ -28,7 +28,9 @@ Issues = "https://github.com/younghwan91/krx-fundamentals-client/issues"
 Changelog = "https://github.com/younghwan91/krx-fundamentals-client/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+pandas = ["pandas>=2.0"]  # to_dataframe() 에만 쓴다
 dev = [
+    "pandas>=2.0",
     "pytest>=8.0",
     "pytest-asyncio>=0.24.0",
     "pytest-httpx>=0.34.0",
