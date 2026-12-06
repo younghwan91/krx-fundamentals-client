@@ -1,10 +1,18 @@
+"""스크래퍼 공통 기반: HTTP 클라이언트·재시도·숫자 파싱 도우미.
+
+모든 스크래퍼는 ``BaseScraper`` 를 상속해 요청 간 지연(throttle)과
+일시 오류 재시도를 공유한다. 로그에는 URL 쿼리(DART API 키)를 남기지 않는다.
+"""
+
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import logging
 import random
+import warnings
 from abc import ABC, abstractmethod
+from typing import Any, overload
 
 import httpx
 
@@ -12,7 +20,14 @@ logger = logging.getLogger(__name__)
 
 
 def parse_float(value: object) -> float | None:
-    """쉼표 포함 숫자 문자열(또는 float/int)을 float으로 변환. 빈 값/``-``/``N/A``는 None."""
+    """쉼표 포함 숫자 문자열(또는 float/int)을 float 으로 바꾼다.
+
+    Args:
+        value: 변환할 값. 문자열이면 쉼표를 지우고 읽는다.
+
+    Returns:
+        변환한 float. None·빈 값·``-``·``N/A`` 이거나 숫자가 아니면 None.
+    """
     if value is None:
         return None
     text = str(value).strip()
@@ -24,8 +39,24 @@ def parse_float(value: object) -> float | None:
         return None
 
 
+@overload
+def parse_int(value: object, default: int) -> int: ...
+
+
+@overload
+def parse_int(value: object, default: None = None) -> int | None: ...
+
+
 def parse_int(value: object, default: int | None = None) -> int | None:
-    """쉼표 포함 숫자 문자열(또는 float/int)을 int로 변환. 실패 시 ``default``."""
+    """쉼표 포함 숫자 문자열(또는 float/int)을 int 로 바꾼다.
+
+    Args:
+        value: 변환할 값. ``parse_float`` 로 읽은 뒤 소수부를 버린다.
+        default: 변환에 실패했을 때 돌려줄 값.
+
+    Returns:
+        변환한 int. 실패하면 ``default``.
+    """
     parsed = parse_float(value)
     return default if parsed is None else int(parsed)
 
@@ -36,9 +67,15 @@ RETRYABLE_4XX = frozenset({408, 429})
 
 
 def describe_http_error(exc: BaseException) -> str:
-    """로그에 남길 오류 요약. URL 은 넣지 않는다.
+    """로그에 남길 오류 요약을 만든다. URL 은 넣지 않는다.
 
     DART 는 API 키를 쿼리(``crtfc_key``)로 보내므로 URL 이 로그에 남으면 키가 샌다.
+
+    Args:
+        exc: 요약할 예외.
+
+    Returns:
+        ``httpx.HTTPStatusError`` 면 ``"HTTP <상태코드>"``, 그 밖에는 예외 클래스 이름.
     """
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
@@ -46,6 +83,14 @@ def describe_http_error(exc: BaseException) -> str:
 
 
 def _is_retryable(exc: httpx.HTTPError) -> bool:
+    """다시 보내면 성공할 수 있는 오류인지 판정한다.
+
+    Args:
+        exc: 요청 중 난 httpx 오류.
+
+    Returns:
+        5xx·``RETRYABLE_4XX``·연결 오류면 True, 그 밖의 4xx 면 False.
+    """
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         return not (400 <= code < 500) or code in RETRYABLE_4XX
@@ -61,6 +106,20 @@ USER_AGENTS = [
 
 
 class BaseScraper(ABC):
+    """비동기 HTTP 스크래퍼의 추상 기반 클래스.
+
+    클라이언트를 지연 생성해 재사용하고, 요청마다 무작위 지연을 둔 뒤
+    일시 오류는 지수 백오프로 다시 보낸다.
+
+    Attributes:
+        source: 로그 접두어로 쓰는 소스 이름. 하위 클래스가 정한다.
+        base_url: API 기본 URL.
+        min_delay: 요청 전 무작위 지연의 하한(초).
+        max_delay: 요청 전 무작위 지연의 상한(초).
+        timeout: httpx 클라이언트 타임아웃(초).
+        max_retries: 요청당 최대 시도 횟수(첫 시도 포함). 1 이상이어야 한다.
+    """
+
     source: str
     base_url: str = ""
     min_delay: float = 0.5
@@ -69,9 +128,15 @@ class BaseScraper(ABC):
     max_retries: int = 3
 
     def __init__(self) -> None:
+        """클라이언트 없이 초기화한다. 클라이언트는 첫 요청 때 만든다."""
         self._client: httpx.AsyncClient | None = None
 
     async def get_client(self) -> httpx.AsyncClient:
+        """공유 httpx 클라이언트를 돌려준다. 없거나 닫혔으면 새로 만든다.
+
+        Returns:
+            무작위 User-Agent·리다이렉트 추적이 설정된 ``httpx.AsyncClient``.
+        """
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(
                 timeout=self.timeout,
@@ -81,19 +146,34 @@ class BaseScraper(ABC):
         return self._client
 
     async def close(self) -> None:
+        """열린 클라이언트를 닫고 비운다. 이미 닫혔으면 아무것도 하지 않는다."""
         if self._client and not self._client.is_closed:
             await self._client.aclose()
             self._client = None
 
     async def _throttle(self) -> None:
+        """``min_delay``~``max_delay`` 초 사이 무작위로 기다린다."""
         delay = random.uniform(self.min_delay, self.max_delay)
         await asyncio.sleep(delay)
 
-    async def _request(self, method: str, url: str, **kwargs) -> httpx.Response:
+    async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """요청을 보내고, 일시 오류(5xx·408·429·연결 실패)면 지수 백오프로 다시 보낸다.
 
         다른 4xx 는 다시 보내도 같으므로 바로 올리고, 마지막 시도 뒤에는 기다리지 않는다.
         로그에는 URL 의 쿼리(DART API 키)가 남지 않게 오류를 요약해 적는다.
+
+        Args:
+            method: HTTP 메서드(``"GET"``·``"POST"``).
+            url: 요청 URL.
+            **kwargs: ``httpx.AsyncClient.request`` 에 그대로 넘길 인자.
+
+        Returns:
+            ``raise_for_status`` 를 통과한 응답.
+
+        Raises:
+            ValueError: ``max_retries`` 가 1 미만일 때.
+            httpx.HTTPStatusError: 재시도 대상이 아닌 4xx 이거나 끝내 실패할 때.
+            httpx.RequestError: 마지막 시도까지 연결·전송 오류가 났을 때.
         """
         if self.max_retries < 1:
             raise ValueError(f"max_retries must be >= 1, got {self.max_retries}")
@@ -115,18 +195,67 @@ class BaseScraper(ABC):
                 await asyncio.sleep(wait)
         raise AssertionError("unreachable")  # pragma: no cover
 
-    async def fetch(self, url: str, **kwargs) -> httpx.Response:
+    async def fetch(self, url: str, **kwargs: Any) -> httpx.Response:
+        """GET 요청을 재시도 규칙대로 보낸다.
+
+        Args:
+            url: 요청 URL.
+            **kwargs: ``httpx.AsyncClient.request`` 에 넘길 인자(``params`` 등).
+
+        Returns:
+            성공한 응답.
+
+        Raises:
+            ValueError: ``max_retries`` 가 1 미만일 때.
+            httpx.HTTPStatusError: 재시도로도 HTTP 오류가 풀리지 않을 때.
+            httpx.RequestError: 재시도로도 연결·전송 오류가 풀리지 않을 때.
+        """
         return await self._request("GET", url, **kwargs)
 
-    async def fetch_post(self, url: str, **kwargs) -> httpx.Response:
+    async def fetch_post(self, url: str, **kwargs: Any) -> httpx.Response:
+        """POST 요청을 재시도 규칙대로 보낸다.
+
+        Args:
+            url: 요청 URL.
+            **kwargs: ``httpx.AsyncClient.request`` 에 넘길 인자(``data``·``headers`` 등).
+
+        Returns:
+            성공한 응답.
+
+        Raises:
+            ValueError: ``max_retries`` 가 1 미만일 때.
+            httpx.HTTPStatusError: 재시도로도 HTTP 오류가 풀리지 않을 때.
+            httpx.RequestError: 재시도로도 연결·전송 오류가 풀리지 않을 때.
+        """
         return await self._request("POST", url, **kwargs)
 
     @staticmethod
     def make_id(source: str, unique_key: str) -> str:
+        """소스 이름과 고유 키로 결정적인 ID 를 만든다.
+
+        Deprecated:
+            레포와 소비자 어디에서도 쓰지 않는다. 다음 릴리스에서 지운다.
+
+        Args:
+            source: ID 접두어로 쓸 소스 이름.
+            unique_key: 해시할 고유 키.
+
+        Returns:
+            ``"<source>:<unique_key 의 MD5 앞 12자리>"``.
+        """
+        warnings.warn(
+            "BaseScraper.make_id is deprecated and will be removed in the next release",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         h = hashlib.md5(unique_key.encode()).hexdigest()[:12]
         return f"{source}:{h}"
 
     @abstractmethod
-    async def scrape(self) -> dict:
-        """각 스크래퍼가 구현할 메인 수집 메서드. 결과를 dict로 반환."""
+    async def scrape(self) -> dict[str, Any]:
+        """각 스크래퍼가 구현할 메인 수집 메서드.
+
+        Returns:
+            수집 결과 dict. 키는 스크래퍼마다 다르다.
+        """
         ...

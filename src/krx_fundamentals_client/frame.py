@@ -13,10 +13,18 @@ if TYPE_CHECKING:
 
 
 def to_dataframe(items: BaseModel | Sequence[BaseModel]) -> pandas.DataFrame:
-    """모델 하나 또는 리스트를 DataFrame 으로. 행 = 모델 하나, 열 = 모델 필드.
+    """모델 하나 또는 리스트를 DataFrame 으로 바꾼다. 행 = 모델 하나, 열 = 모델 필드.
 
     enum(``Market``·``ReportType``)은 값 문자열로, 없는 값(``None``)은 결측으로 들어간다.
-    빈 리스트는 빈 DataFrame.
+
+    Args:
+        items: 모델 하나 또는 모델 목록.
+
+    Returns:
+        모델 필드를 열로 둔 DataFrame. 빈 리스트는 빈 DataFrame.
+
+    Raises:
+        ImportError: pandas 가 설치되어 있지 않을 때.
     """
     try:
         import pandas as pd

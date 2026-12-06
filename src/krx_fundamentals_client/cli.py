@@ -39,21 +39,55 @@ _ASCII = ("#", "-", "-")
 
 
 def display_width(text: str) -> int:
-    """한글처럼 두 칸을 차지하는 글자를 2로 센 터미널 표시 폭."""
+    """한글처럼 두 칸을 차지하는 글자를 2로 센 터미널 표시 폭을 잰다.
+
+    Args:
+        text: 잴 문자열.
+
+    Returns:
+        East Asian Width 가 W·F 인 글자를 2, 나머지를 1로 더한 폭.
+    """
     return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
 
 
 def _pad(text: str, width: int, right: bool) -> str:
+    """표시 폭 기준으로 공백을 채워 칸을 맞춘다.
+
+    Args:
+        text: 채울 문자열.
+        width: 맞출 표시 폭. ``text`` 가 더 넓으면 그대로 둔다.
+        right: True 면 오른쪽 정렬(앞에 공백), False 면 왼쪽 정렬(뒤에 공백).
+
+    Returns:
+        공백을 채운 문자열.
+    """
     gap = " " * max(width - display_width(text), 0)
     return gap + text if right else text + gap
 
 
 def _num(value: float | None, suffix: str = "", decimal: int = 2) -> str:
+    """숫자를 천 단위 쉼표와 소수 자릿수를 맞춰 쓴다.
+
+    Args:
+        value: 쓸 값. ``None`` 이면 ``"-"``.
+        suffix: 뒤에 붙일 단위 (예: ``"배"``·``"%"``).
+        decimal: 소수 자릿수.
+
+    Returns:
+        ``"1,234.56배"`` 꼴 문자열, 값이 없으면 ``"-"``.
+    """
     return "-" if value is None else f"{value:,.{decimal}f}{suffix}"
 
 
 def _krw_eok(value: float | None) -> str:
-    """억원 단위 값을 "1,268조 6,425억" 꼴로. 음수(영업손실 등)는 앞에 "-"."""
+    """억원 단위 값을 "1,268조 6,425억" 꼴로 쓴다. 음수(영업손실 등)는 앞에 "-".
+
+    Args:
+        value: 억원 단위 값. 억 아래는 반올림한다.
+
+    Returns:
+        조·억 문자열. 값이 없으면 ``"-"``.
+    """
     if value is None:
         return "-"
     sign = "-" if value < 0 else ""
@@ -64,7 +98,16 @@ def _krw_eok(value: float | None) -> str:
 
 
 def range_bar(r: InvestmentRatio, ascii_only: bool = False) -> str:
-    """52주 최저~최고 사이에서 현재가가 어디쯤인지 막대와 %로."""
+    """52주 최저~최고 사이에서 현재가가 어디쯤인지 막대와 %로 보인다.
+
+    Args:
+        r: 현재가·52주 최고·최저를 담은 투자지표.
+        ascii_only: True 면 막대를 ASCII(``#``·``-``)로 그린다.
+
+    Returns:
+        ``"███░░░░░░░  30%"`` 꼴 문자열. 값이 빠졌거나 최고가 최저보다 크지 않으면
+        ``"-"``.
+    """
     if r.price is None or r.low_52w is None or r.high_52w is None or r.high_52w <= r.low_52w:
         return "-"
     pos = min(max((r.price - r.low_52w) / (r.high_52w - r.low_52w), 0.0), 1.0)
@@ -87,7 +130,15 @@ ROWS: list[tuple[str, Callable[[InvestmentRatio], str]]] = [
 
 
 def render_table(ratios: Sequence[InvestmentRatio], ascii_only: bool = False) -> str:
-    """종목을 열로, 지표를 행으로 둔 비교표 문자열. ``ascii_only`` 면 막대·구분선을 ASCII 로."""
+    """종목을 열로, 지표를 행으로 둔 비교표 문자열을 만든다.
+
+    Args:
+        ratios: 열로 놓을 종목의 투자지표. 이 순서대로 열이 된다.
+        ascii_only: True 면 막대·구분선을 ASCII 로 그린다.
+
+    Returns:
+        머리글(종목명·종목코드), 구분선, 지표 행을 줄바꿈으로 이은 표.
+    """
     header = [""] + [r.name or r.ticker for r in ratios]
     sub = [""] + [r.ticker for r in ratios]
     body = [[label] + [fmt(r) for r in ratios] for label, fmt in ROWS]
@@ -96,6 +147,14 @@ def render_table(ratios: Sequence[InvestmentRatio], ascii_only: bool = False) ->
     widths = [max(display_width(row[c]) for row in grid) for c in range(len(header))]
 
     def line(row: list[str]) -> str:
+        """한 행을 열 폭에 맞춰 잇는다. 첫 칸은 왼쪽, 나머지는 오른쪽 정렬.
+
+        Args:
+            row: 칸 문자열 목록. 길이는 ``widths`` 와 같다.
+
+        Returns:
+            두 칸 공백으로 이은 행. 끝 공백은 지운다.
+        """
         cells = [_pad(row[0], widths[0], right=False)]
         cells += [_pad(v, w, right=True) for v, w in zip(row[1:], widths[1:])]
         return "  ".join(cells).rstrip()
@@ -114,7 +173,15 @@ SORT_KEYS: dict[str, tuple[str, bool]] = {
 
 
 def sort_ratios(ratios: Sequence[InvestmentRatio], key: str) -> list[InvestmentRatio]:
-    """지정 지표로 정렬한다. 값이 없는 종목은 버리지 않고 맨 뒤에 둔다."""
+    """지정 지표로 정렬한다. 값이 없는 종목은 버리지 않고 맨 뒤에 둔다.
+
+    Args:
+        ratios: 정렬할 투자지표.
+        key: :data:`SORT_KEYS` 의 키 (``per``·``pbr``·``dividend``·``cap``).
+
+    Returns:
+        정렬한 새 리스트. 값이 없는 종목은 입력 순서대로 뒤에 붙는다.
+    """
     attr, desc = SORT_KEYS[key]
     known = [r for r in ratios if getattr(r, attr) is not None]
     known.sort(key=lambda r: getattr(r, attr), reverse=desc)
@@ -122,10 +189,19 @@ def sort_ratios(ratios: Sequence[InvestmentRatio], key: str) -> list[InvestmentR
 
 
 async def resolve(naver: NaverScraper, query: str) -> str | None:
-    """6자리 종목코드는 그대로, 아니면 종목명을 검색해 이름이 정확히 같은 것(없으면 첫 결과).
+    """입력을 종목코드 하나로 정한다.
 
-    표에 종목명이 함께 나오니 CLI 는 첫 결과로 너그럽게 고른다. 라이브러리의
-    :func:`~krx_fundamentals_client.easy.resolve_ticker` 는 애매하면 예외를 낸다.
+    6자리 종목코드는 대문자로 바꿔 그대로, 아니면 종목명을 검색해 이름이 정확히 같은
+    것(없으면 첫 결과)을 고른다. 표에 종목명이 함께 나오니 CLI 는 첫 결과로 너그럽게
+    고른다. 라이브러리의 :func:`~krx_fundamentals_client.easy.resolve_ticker` 는
+    애매하면 예외를 낸다.
+
+    Args:
+        naver: 검색에 쓸 열린 ``NaverScraper``.
+        query: 종목명 또는 6자리 종목코드.
+
+    Returns:
+        종목코드. 검색 결과가 없으면 ``None``.
     """
     if is_ticker(query):
         return query.upper()
@@ -137,7 +213,11 @@ async def resolve(naver: NaverScraper, query: str) -> str | None:
 
 
 def stdout_needs_ascii() -> bool:
-    """지금 stdout 인코딩이 막대·구분선 글자를 못 쓰면 True (예: Windows cp949 로 리다이렉트)."""
+    """지금 stdout 인코딩이 막대·구분선 글자를 쓸 수 있는지 본다.
+
+    Returns:
+        못 쓰면 True (예: Windows cp949 로 리다이렉트). 인코딩을 모르면 ASCII 로 본다.
+    """
     try:
         "".join(_BLOCKS).encode(sys.stdout.encoding or "ascii")
     except (UnicodeEncodeError, LookupError):
@@ -146,7 +226,14 @@ def stdout_needs_ascii() -> bool:
 
 
 def print_models(models: Sequence[BaseModel], model: type[BaseModel], fmt: str) -> None:
-    """``fmt`` 가 json 이면 JSON 배열, csv 면 모델 필드를 헤더로 한 CSV 를 stdout 에."""
+    """모델 목록을 JSON 배열 또는 CSV 로 stdout 에 쓴다.
+
+    Args:
+        models: 쓸 모델 목록.
+        model: 모델 클래스. CSV 헤더를 이 클래스의 필드로 정한다. 목록이 비어도
+            헤더는 쓴다.
+        fmt: ``"json"`` 이면 JSON 배열, 그 밖(``"csv"``)이면 CSV.
+    """
     rows = [m.model_dump(mode="json") for m in models]
     if fmt == "json":
         print(json.dumps(rows, ensure_ascii=False, indent=2))
@@ -159,6 +246,19 @@ def print_models(models: Sequence[BaseModel], model: type[BaseModel], fmt: str) 
 async def run(
     queries: Sequence[str], fmt: str = "table", sort: str | None = None, ascii_only: bool = False
 ) -> int:
+    """종목들의 네이버 투자지표를 받아 표·JSON·CSV 로 stdout 에 쓴다.
+
+    찾지 못한 종목과 지표를 받지 못한 종목은 stderr 에 알리고 나머지만 보인다.
+
+    Args:
+        queries: 종목명 또는 6자리 코드 목록. 같은 코드는 한 번만 받는다.
+        fmt: ``"table"``·``"json"``·``"csv"`` 중 하나.
+        sort: :data:`SORT_KEYS` 의 키. ``None`` 이면 입력 순서.
+        ascii_only: True 면 표의 막대·구분선을 ASCII 로 그린다.
+
+    Returns:
+        종료 코드. 하나라도 보였으면 0, 아무 지표도 받지 못했으면 1.
+    """
     naver = NaverScraper()
     naver.min_delay, naver.max_delay = 0.1, 0.3  # 몇 종목뿐이라 짧게
     try:
@@ -189,12 +289,26 @@ async def run(
 
 
 def _won(value: float | None) -> str:
-    """원 단위 값을 조·억으로."""
+    """원 단위 값을 조·억으로 쓴다.
+
+    Args:
+        value: 원 단위 값.
+
+    Returns:
+        ``"1,268조 6,425억"`` 꼴 문자열. 값이 없으면 ``"-"``.
+    """
     return "-" if value is None else _krw_eok(value / 1e8)
 
 
 def debt_ratio(fs: FinancialStatement) -> float | None:
-    """부채비율(%) = 부채총계 / 자본총계 × 100. 자본이 0 이하이거나 값이 없으면 None."""
+    """부채비율(%) = 부채총계 / 자본총계 × 100 을 계산한다.
+
+    Args:
+        fs: 부채총계·자본총계를 담은 재무제표.
+
+    Returns:
+        부채비율(%). 자본이 0 이하이거나 값이 없으면 None.
+    """
     if fs.total_liabilities is None or not fs.total_equity or fs.total_equity <= 0:
         return None
     return fs.total_liabilities / fs.total_equity * 100
@@ -212,7 +326,16 @@ FIN_COLUMNS: list[tuple[str, Callable[[FinancialStatement], str]]] = [
 def render_financials(
     title: str, statements: Sequence[FinancialStatement], ascii_only: bool
 ) -> str:
-    """한 종목의 연도별 재무 요약표. 행 = 연도."""
+    """한 종목의 연도별 재무 요약표를 만든다. 행 = 연도.
+
+    Args:
+        title: 표 위에 놓을 제목 (종목명·코드).
+        statements: 행으로 놓을 재무제표. 이 순서대로 행이 된다.
+        ascii_only: True 면 구분선을 ASCII 로 그린다.
+
+    Returns:
+        제목, 머리글, 구분선, 연도 행을 줄바꿈으로 이은 표.
+    """
     grid = [[label for label, _ in FIN_COLUMNS]]
     grid += [[fmt(fs) for _, fmt in FIN_COLUMNS] for fs in statements]
     widths = [max(display_width(row[c]) for row in grid) for c in range(len(FIN_COLUMNS))]
@@ -225,9 +348,22 @@ def render_financials(
 async def run_financials(
     queries: Sequence[str], years: int, api_key: str, fmt: str = "table", ascii_only: bool = False
 ) -> int:
-    """DART 사업보고서(연결 우선)에서 최근 ``years`` 개 사업연도 재무 요약을 종목마다.
+    """종목마다 최근 ``years`` 개 사업연도 재무 요약을 stdout 에 쓴다.
 
-    표보다 DART 호출이 비싸므로 종목명은 엄격히 정한다(애매하면 후보를 보이고 건너뛴다).
+    DART 사업보고서(연결 우선, 없으면 개별)를 쓴다. 표보다 DART 호출이 비싸므로
+    종목명은 엄격히 정한다(애매하면 후보를 보이고 건너뛴다).
+    사업연도는 작년부터 거슬러 센다. 올해 사업보고서는 내년 3월에 나오기 때문이다.
+    키 오류·일한도 소진·찾지 못한 종목은 stderr 에 알린다.
+
+    Args:
+        queries: 종목명 또는 6자리 코드 목록. 같은 코드는 한 번만 받는다.
+        years: 받을 사업연도 개수.
+        api_key: DART OpenAPI 인증키.
+        fmt: ``"table"``·``"json"``·``"csv"`` 중 하나.
+        ascii_only: True 면 표의 구분선을 ASCII 로 그린다.
+
+    Returns:
+        종료 코드. 하나라도 보였으면 0, 키 오류·일한도 소진이거나 보일 것이 없으면 1.
     """
     this_year = date.today().year
     span = range(this_year - years, this_year)  # 올해 사업보고서는 내년 3월에 나온다
@@ -258,8 +394,8 @@ async def run_financials(
     found: list[tuple[str, str, list[FinancialStatement]]] = []
     try:
         for q, code in targets:
-            statements = [await dart.fetch_financials(code, y) for y in span]
-            found.append((q, code, [fs for fs in statements if fs is not None]))
+            fetched = [await dart.fetch_financials(code, y) for y in span]
+            found.append((q, code, [fs for fs in fetched if fs is not None]))
     except DartQuotaExceededError:
         print("DART API 일일 호출 한도를 다 썼습니다. 내일 다시 시도하세요.", file=sys.stderr)
         return 1
@@ -289,6 +425,18 @@ async def run_financials(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """``krx-fundamentals`` 명령의 진입점. 인자를 읽어 투자지표 또는 재무제표를 보인다.
+
+    Args:
+        argv: 명령행 인자 (프로그램 이름 제외). ``None`` 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드. 성공 0, 보일 것이 없거나 DART 오류면 1, ``--financials`` 에
+        키가 없으면 2.
+
+    Raises:
+        SystemExit: 인자가 잘못됐거나 ``--help`` 를 줬을 때 (argparse 가 올린다).
+    """
     parser = argparse.ArgumentParser(
         prog="krx-fundamentals",
         description=(
@@ -332,6 +480,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _years_arg(text: str) -> int:
+    """``--financials`` 값을 1~10 사이 정수로 읽는다.
+
+    Args:
+        text: 명령행에 준 문자열.
+
+    Returns:
+        사업연도 개수.
+
+    Raises:
+        argparse.ArgumentTypeError: 정수가 아니거나 1~10 밖일 때 (DART 일일 호출 한도).
+    """
     try:
         n = int(text)
     except ValueError:

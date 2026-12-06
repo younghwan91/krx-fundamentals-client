@@ -573,8 +573,9 @@ async def test_naver_consensus_fetch_estimate_returns_none_tuple_on_error():
 
 
 async def test_base_scraper_make_id_deterministic():
-    id1 = BaseScraper.make_id("dart", "005930")
-    id2 = BaseScraper.make_id("dart", "005930")
+    with pytest.deprecated_call():
+        id1 = BaseScraper.make_id("dart", "005930")
+        id2 = BaseScraper.make_id("dart", "005930")
     assert id1 == id2
     assert id1.startswith("dart:")
     assert len(id1) == len("dart:") + 12

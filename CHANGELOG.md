@@ -12,6 +12,9 @@
 ### 바뀐 동작
 - `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403, OTP·다운로드 단계의 401/403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.
 
+### 폐기 예고
+- 서버 시절에 쓰던 `DartScraper.scrape()`·`NaverScraper.scrape()`·`NaverConsensusScraper.scrape()`·`KrxScraper.scrape()`, `BaseScraper.make_id()`, `DartScraper.get_corp_map()` 은 `DeprecationWarning` 을 내고 다음 릴리스에서 사라집니다. 레포 안과 알려진 사용처에서 부르는 곳이 없습니다.
+
 ### 고침
 - DART API 키가 로그에 남지 않습니다. 요청 실패 로그에 URL(쿼리의 `crtfc_key`)과 트레이스백 대신 `HTTP 500`·`ConnectError` 같은 요약만 적습니다.
 - DART `corp_code` 매핑: 다운로드가 실패해도 종목마다 다시 받지 않고 5분 뒤에 다시 시도합니다. 24시간이 지나면 실제로 갱신하고, 동시에 불려도 한 번만 받습니다.
