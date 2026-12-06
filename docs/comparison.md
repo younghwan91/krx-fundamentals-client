@@ -4,6 +4,8 @@
 아래 표의 동작은 **2026-11-26 에 직접 실행해 확인한 것**이다(pykrx 1.2.9, finance-datareader 0.9.202, 이 레포 main).
 사이트 쪽 사정이 바뀌면 결과도 바뀔 수 있다.
 
+[English](comparison.en.md)
+
 ## 한눈에
 
 | | 이 라이브러리 | OpenDART 직접 호출 | pykrx | FinanceDataReader |

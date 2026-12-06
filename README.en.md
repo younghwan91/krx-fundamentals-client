@@ -15,7 +15,7 @@ Install with one pip line; no server, cache or scheduler — each call queries t
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/github/license/younghwan91/krx-fundamentals-client)](LICENSE)
 
-[Guide (KO)](docs/guide.md) · [Comparison (KO)](docs/comparison.md) · [Architecture (KO)](docs/architecture.md) · [Examples](examples/) · [한국어](README.md)
+[Guide (KO)](docs/guide.md) · [Comparison](docs/comparison.en.md) · [Architecture (KO)](docs/architecture.md) · [Examples](examples/) · [한국어](README.md)
 
 </div>
 
@@ -123,7 +123,7 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 | Doc | What's inside |
 |---|---|
 | [docs/guide.md](docs/guide.md) | Batch calls, key rotation, screening/ranking, structure diagram, dev commands (Korean) |
-| [docs/comparison.md](docs/comparison.md) | Versus calling OpenDART directly, pykrx and FinanceDataReader, measured 2026-11 (Korean) |
+| [docs/comparison.en.md](docs/comparison.en.md) | Versus calling OpenDART directly, pykrx and FinanceDataReader, measured 2026-11 |
 | [docs/architecture.md](docs/architecture.md) | Scraper structure, ranking/screening, DART call order (Korean) |
 | [docs/krx-blocked.md](docs/krx-blocked.md) | Code walkthrough of the KRX block (Korean) |
 | [`examples/`](examples/) | Basic usage, screening, portfolio examples |
