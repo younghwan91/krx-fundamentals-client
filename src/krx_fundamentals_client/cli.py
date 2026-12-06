@@ -20,9 +20,16 @@ from datetime import date
 
 from pydantic import BaseModel
 
-from krx_fundamentals_client.easy import is_ticker, same_name
+from krx_fundamentals_client.easy import (
+    DartKeyError,
+    StockNotFoundError,
+    is_ticker,
+    open_dart,
+    resolve_ticker,
+    same_name,
+)
 from krx_fundamentals_client.models.schemas import FinancialStatement, InvestmentRatio
-from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError, DartScraper
+from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError
 from krx_fundamentals_client.scrapers.naver import NaverScraper
 
 _BAR_WIDTH = 10
@@ -218,22 +225,36 @@ def render_financials(
 async def run_financials(
     queries: Sequence[str], years: int, api_key: str, fmt: str = "table", ascii_only: bool = False
 ) -> int:
-    """DART 사업보고서(연결 우선)에서 최근 ``years`` 개 사업연도 재무 요약을 종목마다."""
+    """DART 사업보고서(연결 우선)에서 최근 ``years`` 개 사업연도 재무 요약을 종목마다.
+
+    표보다 DART 호출이 비싸므로 종목명은 엄격히 정한다(애매하면 후보를 보이고 건너뛴다).
+    """
     this_year = date.today().year
     span = range(this_year - years, this_year)  # 올해 사업보고서는 내년 3월에 나온다
     naver = NaverScraper()
     try:
         targets: list[tuple[str, str]] = []
         for q in queries:
-            code = await resolve(naver, q)
-            if code is None:
-                print(f"'{q}' 에 맞는 종목을 찾지 못했습니다.", file=sys.stderr)
-            elif code not in [c for _, c in targets]:
+            try:
+                code = await resolve_ticker(naver, q)
+            except StockNotFoundError as e:
+                print(e, file=sys.stderr)
+                continue
+            if code not in [c for _, c in targets]:
                 targets.append((q, code))
     finally:
         await naver.close()
+    if not targets:
+        return 1
 
-    dart = DartScraper(api_key=api_key)
+    try:
+        dart = await open_dart(api_key)
+    except DartKeyError as e:
+        print(e, file=sys.stderr)
+        return 1
+    except DartQuotaExceededError:
+        print("DART API 일일 호출 한도를 다 썼습니다. 내일 다시 시도하세요.", file=sys.stderr)
+        return 1
     found: list[tuple[str, str, list[FinancialStatement]]] = []
     try:
         for q, code in targets:

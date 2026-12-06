@@ -73,7 +73,7 @@ pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan9
 ### 터미널에서
 
 ```bash
-krx-fundamentals 삼성전자 SK하이닉스 --csv > ratios.csv   # 엑셀로 열 CSV
+krx-fundamentals 삼성전자 SK하이닉스 --csv > ratios.csv   # CSV로 저장
 export DART_API_KEY=...                                 # DART 키
 krx-fundamentals 삼성전자 셀트리온 --financials 3
 ```
@@ -102,7 +102,7 @@ fs = to_dataframe(get_financials("삼성전자", range(2021, 2026), api_key="...
 print(ratios[["name", "price", "per", "pbr", "dividend_yield"]])
 ```
 
-종목명이 여러 종목에 걸리면(예: `"삼성"`) 아무거나 고르지 않고 후보와 함께 `StockNotFoundError`를 냅니다. 배당 이력은 `get_dividends`입니다. [Colab 노트북](examples/quickstart.ipynb)에 실행 결과가 저장돼 있습니다.
+종목명이 여러 종목에 걸리면(예: `"삼성"`) 아무거나 고르지 않고 후보와 함께 `StockNotFoundError`를, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`를 냅니다. 배당 이력은 `get_dividends`입니다. [Colab 노트북](examples/quickstart.ipynb)에 실행 결과가 저장돼 있습니다.
 
 ### async 앱에서
 

@@ -75,7 +75,7 @@ Ratios (Naver) need no key; financial statements and dividends (DART) need a fre
 **Terminal**
 
 ```bash
-krx-fundamentals 삼성전자 SK하이닉스 --csv > ratios.csv   # CSV for a spreadsheet
+krx-fundamentals 삼성전자 SK하이닉스 --csv > ratios.csv   # save as CSV
 export DART_API_KEY=...
 krx-fundamentals 삼성전자 셀트리온 --financials 3            # revenue, operating income, net income, debt ratio
 ```
@@ -92,7 +92,7 @@ fs = to_dataframe(get_financials("삼성전자", range(2021, 2026), api_key="...
 print(ratios[["name", "price", "per", "pbr", "dividend_yield"]])
 ```
 
-An ambiguous name such as `"삼성"` raises `StockNotFoundError` with the candidates instead of picking one. `get_dividends` returns dividend history. The [notebook](examples/quickstart.ipynb) is saved with its outputs.
+An ambiguous name such as `"삼성"` raises `StockNotFoundError` with the candidates instead of picking one, and an empty or wrong DART key raises `DartKeyError` instead of returning an empty list. `get_dividends` returns dividend history. The [notebook](examples/quickstart.ipynb) is saved with its outputs.
 
 **Async app**
 

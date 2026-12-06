@@ -235,8 +235,11 @@ def fake_dart(monkeypatch):
         return None if year == date.today().year - 2 else _fs(year, ticker=ticker)
 
     inst.fetch_financials = fetch_financials
+    inst.load_corp_codes = AsyncMock(return_value={"005930": "00126380"})
     inst.close = AsyncMock()
-    monkeypatch.setattr(cli, "DartScraper", lambda api_key: inst)
+    from krx_fundamentals_client import easy
+
+    monkeypatch.setattr(easy, "DartScraper", lambda api_key: inst)  # cli 는 easy.open_dart 로 연다
     monkeypatch.setenv("DART_API_KEY", "test")
     return inst
 
@@ -302,3 +305,24 @@ def test_financials_rejects_sort(fake_naver, fake_dart, capsys):
         cli.main(["005930", "--financials", "1", "--sort", "per"])
     assert exc.value.code == 2
     assert "--sort" in capsys.readouterr().err
+
+
+def test_financials_ambiguous_name_is_reported_not_guessed(fake_naver, fake_dart, capsys):
+    naver = fake_naver([])
+    naver.search.return_value = [
+        ("005930", "삼성전자", Market.KOSPI),
+        ("028260", "삼성물산", Market.KOSPI),
+    ]
+    assert cli.main(["삼성", "--financials", "2"]) == 1
+    err = capsys.readouterr().err
+    assert "삼성물산" in err  # 후보를 보여 준다
+    assert fake_dart.calls == []  # 아무 종목이나 골라 DART 호출을 쓰지 않는다
+
+
+def test_financials_bad_key_says_so(fake_naver, fake_dart, capsys):
+    fake_naver([])
+    fake_dart.load_corp_codes.return_value = {}
+    assert cli.main(["005930", "--financials", "2"]) == 1
+    assert "opendart" in capsys.readouterr().err
+    assert fake_dart.calls == []
+    fake_dart.close.assert_awaited_once()

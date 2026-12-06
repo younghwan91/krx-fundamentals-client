@@ -3,14 +3,14 @@
 ## 다음 버전
 
 ### 추가
-- 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`.
+- 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`.
 - `NaverConsensusScraper`를 `krx_fundamentals_client`에서 바로 import 합니다(기존 경로도 그대로).
 - `to_dataframe`: 모델(또는 리스트)을 pandas DataFrame 으로 바꿉니다. 선택 설치 `pip install "krx-fundamentals-client[pandas]"`.
 - [Colab 노트북](examples/quickstart.ipynb)과 README 빠른 시작을 터미널·노트북·async 앱 세 갈래로 나눴습니다.
-- CLI `--csv`(표 대신 CSV)와 `--financials N`(DART 재무제표 최근 N개 사업연도의 매출·영업이익·순이익·부채비율, 환경변수 `DART_API_KEY` 필요).
+- CLI `--csv`(표 대신 CSV)와 `--financials N`(DART 재무제표 최근 N개 사업연도의 매출·영업이익·순이익·부채비율, 환경변수 `DART_API_KEY` 필요). 애매한 종목명은 아무거나 고르지 않고 후보를 보여 줍니다.
 
 ### 바뀐 동작
-- `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.
+- `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403, OTP·다운로드 단계의 401/403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.
 
 ### 고침
 - CLI: 출력 인코딩이 막대 글자(█░)를 못 쓰는 경우(Windows cp949 리다이렉트) `UnicodeEncodeError` 대신 ASCII 막대로 출력합니다.

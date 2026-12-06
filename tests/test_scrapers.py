@@ -756,11 +756,11 @@ def test_parse_krw_eok(raw, expected):
 
 
 def _krx_post(mode: str):
-    """KRX 차단 두 가지: 2026-08 은 OTP 가 "LOGOUT", 2026-12 는 OTP 는 나오고 다운로드가 403."""
+    """KRX 차단: 2026-08 은 OTP 가 "LOGOUT", 2026-12 는 다운로드가 403. OTP 단계 403 도 대비."""
 
     async def post(url, **kwargs):
         req = httpx.Request("POST", url)
-        if "GenerateOTP" in url:
+        if "GenerateOTP" in url and mode != "otp_403":
             otp = "LOGOUT\n" if mode == "logout" else "otp-token"
             return httpx.Response(200, text=otp, request=req)
         resp = httpx.Response(403, request=req)
@@ -769,7 +769,7 @@ def _krx_post(mode: str):
     return post
 
 
-@pytest.mark.parametrize("mode", ["logout", "download_403"])
+@pytest.mark.parametrize("mode", ["logout", "download_403", "otp_403"])
 @pytest.mark.parametrize(
     "call",
     [
