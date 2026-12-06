@@ -18,6 +18,8 @@ jobs:
       - run: ruff check src/ tests/
 
   test:
+    # 잡 이름을 "test (3.11)" 꼴로 유지한다 — 브랜치 규칙의 필수 체크가 이 이름을 본다
+    name: ${{ matrix.os == 'windows-latest' && format('test (windows, {0})', matrix.python-version) || format('test ({0})', matrix.python-version) }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
