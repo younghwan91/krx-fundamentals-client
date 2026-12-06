@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import re
 import warnings
-from collections.abc import Coroutine, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, TypeVar
 
@@ -33,11 +33,20 @@ _TICKER = re.compile(r"^[0-9A-Z]{6}$")
 class StockNotFoundError(LookupError):
     """종목명으로 종목 하나를 정하지 못했다 — 검색 결과가 없거나 여러 종목에 걸린다.
 
-    ``query`` 는 입력한 문자열, ``candidates`` 는 검색에 걸린 종목명(없으면 빈 리스트).
     네이버 검색 요청이 실패해도 결과가 없는 것과 같이 이 예외가 난다.
+
+    Attributes:
+        query: 입력한 문자열.
+        candidates: 검색에 걸린 종목명. 없으면 빈 리스트.
     """
 
     def __init__(self, query: str, candidates: Sequence[str] = ()) -> None:
+        """입력과 후보로 사용자에게 보일 메시지를 만든다.
+
+        Args:
+            query: 입력한 종목명 또는 코드.
+            candidates: 검색에 걸린 종목명. 메시지에는 앞 5개만 보인다.
+        """
         self.query = query
         self.candidates = list(candidates)
         if self.candidates:
@@ -59,7 +68,20 @@ class DartKeyError(ValueError):
 
 
 async def open_dart(api_key: str) -> DartScraper:
-    """키를 확인한 ``DartScraper`` 를 연다. 틀리면 :class:`DartKeyError` (닫고 나서)."""
+    """키를 확인한 ``DartScraper`` 를 연다.
+
+    corpCode 목록을 미리 받아 키가 맞는지 본다. 실패하면 스크레이퍼를 닫고 나서 올린다.
+
+    Args:
+        api_key: DART OpenAPI 인증키. 앞뒤 공백은 지운다.
+
+    Returns:
+        corpCode 목록을 받아 둔 ``DartScraper``. 다 쓰면 호출자가 ``close()`` 한다.
+
+    Raises:
+        DartKeyError: 키가 비었거나 corpCode 목록을 받지 못했을 때.
+        DartQuotaExceededError: corpCode 를 받다가 일한도 소진 응답을 받았을 때.
+    """
     if not api_key or not api_key.strip():
         raise DartKeyError(
             "DART API 키가 비어 있습니다 — https://opendart.fss.or.kr 에서 무료로 받으세요."
@@ -78,19 +100,45 @@ async def open_dart(api_key: str) -> DartScraper:
 
 
 def is_ticker(query: str) -> bool:
-    """6자리 종목코드(영문 포함, 예: ``0126Z0``)처럼 보이면 True. 대소문자는 가리지 않는다."""
+    """6자리 종목코드(영문 포함, 예: ``0126Z0``)처럼 보이는지 본다.
+
+    Args:
+        query: 검사할 문자열. 대소문자는 가리지 않는다.
+
+    Returns:
+        종목코드 꼴이면 True.
+    """
     return bool(_TICKER.match(query.upper()))
 
 
 def same_name(a: str, b: str) -> bool:
-    """공백·대소문자를 무시하고 같은 종목명인지."""
+    """공백·대소문자를 무시하고 같은 종목명인지 본다.
+
+    Args:
+        a: 비교할 종목명.
+        b: 비교할 다른 종목명.
+
+    Returns:
+        공백을 지우고 소문자로 바꾼 두 이름이 같으면 True.
+    """
     return a.replace(" ", "").lower() == b.replace(" ", "").lower()
 
 
 async def resolve_ticker(naver: NaverScraper, query: str) -> str:
-    """종목명 또는 코드를 6자리 코드 하나로. 정할 수 없으면 :class:`StockNotFoundError`.
+    """종목명 또는 코드를 6자리 코드 하나로 정한다.
 
-    이름이 정확히 같은 종목이 있으면 그것, 검색 결과가 하나뿐이면 그것을 고른다.
+    코드 꼴이면 대문자로 바꿔 그대로 쓴다. 아니면 네이버에서 검색해 이름이 정확히
+    같은 종목이 있으면 그것, 검색 결과가 하나뿐이면 그것을 고른다.
+
+    Args:
+        naver: 검색에 쓸 열린 ``NaverScraper``.
+        query: 종목명 또는 6자리 종목코드.
+
+    Returns:
+        6자리 종목코드.
+
+    Raises:
+        StockNotFoundError: 검색 결과가 없거나 여러 종목에 걸려 하나로 정할 수 없을 때.
     """
     if is_ticker(query):
         return query.upper()
@@ -104,7 +152,19 @@ async def resolve_ticker(naver: NaverScraper, query: str) -> str:
 
 
 def _run(coro: Coroutine[Any, Any, T]) -> T:
-    """코루틴을 끝까지 돌려 결과를 돌려준다. 이미 도는 루프(Jupyter)가 있으면 별도 스레드에서."""
+    """코루틴을 끝까지 돌려 결과를 돌려준다.
+
+    이미 도는 이벤트 루프(Jupyter)가 있으면 별도 스레드의 새 루프에서 돌린다.
+
+    Args:
+        coro: 돌릴 코루틴.
+
+    Returns:
+        코루틴의 결과.
+
+    Raises:
+        Exception: 코루틴이 올린 예외를 그대로 다시 올린다.
+    """
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -114,14 +174,41 @@ def _run(coro: Coroutine[Any, Any, T]) -> T:
 
 
 def _as_list(stocks: str | Sequence[str]) -> list[str]:
+    """문자열 하나 또는 문자열 목록을 리스트로 맞춘다.
+
+    Args:
+        stocks: 종목 하나 또는 여러 개.
+
+    Returns:
+        종목 리스트.
+    """
     return [stocks] if isinstance(stocks, str) else list(stocks)
 
 
 def _as_years(years: int | Iterable[int]) -> list[int]:
+    """연도 하나 또는 연도 목록을 리스트로 맞춘다.
+
+    Args:
+        years: 연도 하나 또는 여러 개.
+
+    Returns:
+        연도 리스트.
+    """
     return [years] if isinstance(years, int) else list(years)
 
 
 async def _ratios(queries: list[str]) -> tuple[list[InvestmentRatio], list[str]]:
+    """종목들을 코드로 정하고 네이버 투자지표를 받는다.
+
+    Args:
+        queries: 종목명 또는 6자리 코드 목록. 같은 코드는 한 번만 받는다.
+
+    Returns:
+        ``(받은 투자지표, 지표를 받지 못한 종목코드)``. 둘 다 입력 순서를 따른다.
+
+    Raises:
+        StockNotFoundError: 어느 하나라도 종목을 정하지 못했을 때.
+    """
     naver = NaverScraper()
     try:
         tickers: list[str] = []
@@ -140,9 +227,17 @@ def get_ratios(stocks: str | Sequence[str]) -> list[InvestmentRatio]:
     """종목명 또는 6자리 코드로 네이버 투자지표를 받는다.
 
     현재가·시가총액·PER·PBR·EPS·BPS·배당수익률·52주 고저 등. ROE·부채비율은 ``None``.
+    API 키가 필요 없다. 입력 순서를 지키고 중복은 한 번만 받는다. 지표를 받지 못한
+    종목은 빼고 ``UserWarning`` 으로 알린다.
 
-    API 키가 필요 없다. 입력 순서를 지키고 중복은 한 번만. 종목을 정하지 못하면
-    :class:`StockNotFoundError`, 지표를 받지 못한 종목은 빼고 ``UserWarning`` 으로 알린다.
+    Args:
+        stocks: 종목명 또는 6자리 코드. 하나 또는 여러 개.
+
+    Returns:
+        받은 종목의 투자지표 목록.
+
+    Raises:
+        StockNotFoundError: 종목을 하나로 정하지 못했을 때.
     """
     ratios, missing = _run(_ratios(_as_list(stocks)))
     for code in missing:
@@ -150,7 +245,30 @@ def get_ratios(stocks: str | Sequence[str]) -> list[InvestmentRatio]:
     return ratios
 
 
-async def _dart_by_year(stock: str, years: list[int], api_key: str, fetch) -> list:
+async def _dart_by_year(
+    stock: str,
+    years: list[int],
+    api_key: str,
+    fetch: Callable[[DartScraper, str, int], Awaitable[T | None]],
+) -> list[T]:
+    """종목 하나를 코드로 정하고 연도마다 DART 조회를 돌린다.
+
+    키가 비었으면 네트워크 요청 전에 :class:`DartKeyError` 를 올린다.
+
+    Args:
+        stock: 종목명 또는 6자리 코드.
+        years: 조회할 사업연도 목록.
+        api_key: DART OpenAPI 인증키.
+        fetch: ``(dart, 종목코드, 연도)`` 로 그해 결과(없으면 ``None``)를 내는 함수.
+
+    Returns:
+        ``None`` 을 뺀 연도별 결과. ``years`` 순서를 따른다.
+
+    Raises:
+        DartKeyError: 키가 비었거나 틀렸을 때.
+        StockNotFoundError: 종목을 하나로 정하지 못했을 때.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때.
+    """
     if not api_key or not api_key.strip():
         await open_dart(api_key)  # 네트워크 전에 DartKeyError
     naver = NaverScraper()
@@ -175,8 +293,19 @@ def get_financials(
 ) -> list[FinancialStatement]:
     """DART 재무제표(연결 우선, 없으면 개별)를 연도별로 받는다. 공시가 없는 해는 빠진다.
 
-    ``api_key`` 는 https://opendart.fss.or.kr 에서 무료로 받는다. 키가 비었거나 틀리면
-    :class:`DartKeyError`, 일한도를 다 쓰면 ``DartQuotaExceededError``.
+    Args:
+        stock: 종목명 또는 6자리 코드.
+        years: 사업연도 하나 또는 여러 개.
+        api_key: DART OpenAPI 인증키. https://opendart.fss.or.kr 에서 무료로 받는다.
+        report_type: 보고서 종류. 기본은 사업보고서.
+
+    Returns:
+        연도별 재무제표. 공시가 없는 해는 빠진다.
+
+    Raises:
+        DartKeyError: 키가 비었거나 틀렸을 때.
+        StockNotFoundError: 종목을 하나로 정하지 못했을 때.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때.
     """
     return _run(
         _dart_by_year(
@@ -187,7 +316,21 @@ def get_financials(
 
 
 def get_dividends(stock: str, years: int | Iterable[int], *, api_key: str) -> list[Dividend]:
-    """DART 배당(주당배당금·배당성향 등)을 연도별로 받는다. 공시가 없는 해는 빠진다."""
+    """DART 배당(주당배당금·배당성향 등)을 연도별로 받는다. 공시가 없는 해는 빠진다.
+
+    Args:
+        stock: 종목명 또는 6자리 코드.
+        years: 사업연도 하나 또는 여러 개.
+        api_key: DART OpenAPI 인증키.
+
+    Returns:
+        연도별 배당. 공시가 없는 해는 빠진다.
+
+    Raises:
+        DartKeyError: 키가 비었거나 틀렸을 때.
+        StockNotFoundError: 종목을 하나로 정하지 못했을 때.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때.
+    """
     return _run(
         _dart_by_year(stock, _as_years(years), api_key, lambda d, t, y: d.fetch_dividends(t, y))
     )

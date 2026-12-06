@@ -1,12 +1,25 @@
+"""DART(전자공시) OpenAPI 스크레이퍼.
+
+DART OpenAPI 로 기업개황·재무제표·발행주식수·배당·최대주주·임원 정보를 받아
+Pydantic 모델로 돌려준다. 종목코드(ticker)는 corpCode.xml 매핑으로 DART
+고유번호(corp_code)로 바꿔 호출한다.
+
+HTTP 오류와 000 이 아닌 응답 status 는 경고 로그를 남기고 빈 값(``None``·``[]``)으로
+돌려준다. 단 일한도 소진(status 020)은 :class:`DartQuotaExceededError` 로 올려
+"데이터 없음"과 구분한다.
+"""
+
 from __future__ import annotations
 
 import asyncio
 import io
 import logging
+import warnings
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import Any
 
 from krx_fundamentals_client.models.schemas import (
     Company,
@@ -38,7 +51,7 @@ CORP_MAP_RETRY_AFTER = timedelta(minutes=5)
 
 
 class DartQuotaExceededError(Exception):
-    """DART API 키가 일한도(020)를 소진했다.
+    """DART API 키가 일한도(status 020)를 소진했을 때 올리는 예외.
 
     호출부(예: 여러 키를 순환하는 상위 오케스트레이터)가 "해당 조건에
     데이터가 없었다"(그 외 실패 status, 조용히 빈 값 반환)와 "한도 초과로
@@ -92,19 +105,36 @@ YOY_FIELDS: tuple[str, ...] = ("revenue", "operating_income", "net_income")
 
 
 def _calc_yoy(current: float | None, prior: float | None) -> float | None:
-    """전년동기 대비 증감률(%). 전년동기가 0이거나 값이 없으면 계산하지 않는다."""
+    """전년동기 대비 증감률(%)을 계산한다.
+
+    Args:
+        current: 당기 값.
+        prior: 전년동기 값.
+
+    Returns:
+        ``(current - prior) / |prior| * 100``. 둘 중 하나가 없거나 전년동기가
+        0 이면 None.
+    """
     if current is None or prior is None or prior == 0:
         return None
     return (current - prior) / abs(prior) * 100
 
 
-def _parse_financial_rows(rows: list[dict]) -> dict[str, float | None]:
+def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]:
     """fnlttSinglAcnt/fnlttMultiAcnt 응답의 한 종목분 ``list`` 행을 필드별로 뽑는다.
 
     CFS(연결) 값이 이미 있으면 OFS(개별)로 덮어쓰지 않는다 — 같은 계정이
     연결·개별 두 벌로 오는 경우 연결을 우선한다. :data:`YOY_FIELDS`에 해당하는
     항목은 같은 행의 ``frmtrm_amount``(전년동기)도 함께 뽑아 ``{field}_prior``로
     담고, 이를 바탕으로 ``{field}_yoy``(%)도 계산해 넣는다.
+
+    Args:
+        rows: 한 종목의 응답 행 목록. 계정명은 :data:`ACCOUNT_MAP` 으로 필드에 잇고,
+            매핑에 없는 계정은 건너뛴다.
+
+    Returns:
+        필드명 → 당기 값(``thstrm_amount``) 딕셔너리. ``{field}_prior``·``{field}_yoy``
+        키도 담는다. ``_yoy`` 키는 늘 있고, 계산할 수 없으면 값이 None 이다.
     """
     values: dict[str, float | None] = {}
     for row in rows:
@@ -126,7 +156,17 @@ def _parse_financial_rows(rows: list[dict]) -> dict[str, float | None]:
 def _build_financial_statement(
     ticker: str, year: int, report_type: ReportType, values: dict[str, float | None],
 ) -> FinancialStatement:
-    """``_parse_financial_rows``의 결과를 :class:`FinancialStatement`로 조립."""
+    """``_parse_financial_rows``의 결과를 :class:`FinancialStatement`로 조립한다.
+
+    Args:
+        ticker: 종목코드(6자리).
+        year: 사업연도.
+        report_type: 보고서 종류.
+        values: :func:`_parse_financial_rows` 가 돌려준 필드별 값. 없는 키는 None 이다.
+
+    Returns:
+        조립한 재무제표.
+    """
     return FinancialStatement(
         ticker=ticker,
         year=year,
@@ -146,11 +186,19 @@ def _build_financial_statement(
     )
 
 
-def _dividend_row_value(items: list[dict], se_contains: str) -> float | None:
+def _dividend_row_value(items: list[dict[str, Any]], se_contains: str) -> float | None:
     """alotMatter 행 중 ``se`` 가 ``se_contains`` 를 품은 행의 당기(``thstrm``) 값.
 
     주식종류(``stock_knd``)가 갈리는 항목(주당 현금배당금·현금배당수익률)은
     보통주 행을 우선하고, 없으면 값이 있는 첫 행을 쓴다.
+
+    Args:
+        items: alotMatter 응답의 ``list`` 행 목록.
+        se_contains: 공백을 지운 ``se`` 에서 찾을 항목명 조각.
+
+    Returns:
+        당기 값. 보통주 행이 있으면 그 행의 값(파싱 실패 시 None 일 수 있다),
+        없으면 값이 있는 첫 행의 값. 맞는 행이 없거나 모두 비었으면 None.
     """
     matched = [it for it in items if se_contains in (it.get("se") or "").replace(" ", "")]
     for it in matched:
@@ -163,12 +211,20 @@ def _dividend_row_value(items: list[dict], se_contains: str) -> float | None:
     return None
 
 
-def _parse_dividend_rows(items: list[dict]) -> dict:
+def _parse_dividend_rows(items: list[dict[str, Any]]) -> dict[str, Any]:
     """DART ``alotMatter.json`` 행 목록을 ``Dividend`` 필드로 바꾼다.
 
     ``se`` 는 '주당 현금배당금(원)'·'현금배당수익률(%)'·'(연결)현금배당성향(%)'·
     '현금배당금총액(백만원)' 처럼 온다. '주당액면가액(원)'·'주당 주식배당(주)' 와
     섞이지 않도록 항목명을 정확히 고른다. 배당성향은 연결을 우선, 없으면 별도.
+
+    Args:
+        items: alotMatter 응답의 ``list`` 행 목록.
+
+    Returns:
+        ``dividend_per_share``·``dividend_yield``·``payout_ratio``·
+        ``total_dividends``(각각 못 찾으면 None)와 ``stlm_dt``(값이 있는 첫 행의
+        결산기준일, 없으면 빈 문자열)를 담은 딕셔너리.
     """
     payout = _dividend_row_value(items, "(연결)현금배당성향")
     if payout is None:
@@ -193,22 +249,35 @@ _SHARES_LABEL_EXCLUDE = ("합계", "비고", "우선", "종류", "기타", "의�
 _SHARES_LABEL_COMMON = ("보통주", "의결권있는주식")
 
 
-def _parse_shares_outstanding(rows: list[dict], context: str = "") -> tuple[int, str, str] | None:
+def _parse_shares_outstanding(
+    rows: list[dict[str, Any]], context: str = "",
+) -> tuple[int, str, str] | None:
     """stockTotqySttus 응답의 ``list``에서 보통주 발행주식총수 행을 찾는다.
 
-    ``se``(구분) 표기가 회사마다 다르다 — ``se == "보통주"`` 만 받던 때는 나머지 표기가 전부
-    "자료 없음"이 됐다(009150 2021 ``의결권이 있는\n주식(보통주)``, 034730 ``의결권있는 주식``).
-    공백과 ``의결권이`` 의 토 ``이`` 를 지우고 :data:`_SHARES_LABEL_EXCLUDE` 를 먼저 빼고
-    :data:`_SHARES_LABEL_COMMON` 을 찾는다.
+    ``se``(구분) 표기가 회사마다 다르다 — ``se == "보통주"`` 만 받던 때는
+    나머지 표기가 전부 "자료 없음"이 됐다(009150 2021
+    ``의결권이 있는\\n주식(보통주)``, 034730 ``의결권있는 주식``).
+    공백과 ``의결권이`` 의 토 ``이`` 를 지우고 :data:`_SHARES_LABEL_EXCLUDE` 를
+    먼저 빼고 :data:`_SHARES_LABEL_COMMON` 을 찾는다.
 
-    **추측하지 않는다.** 후보가 둘 이상이거나 어느 쪽도 아닌 라벨이 있으면 값을 버리고 경고한다 —
-    틀린 값보다 없는 값이 낫다. 호출부(``fetch_shares_outstanding``)는 다음 보고서로 넘어간다.
+    **추측하지 않는다.** 후보가 둘 이상이거나 어느 쪽도 아닌 라벨이 있으면 값을
+    버리고 경고한다 — 틀린 값보다 없는 값이 낫다. 호출부
+    (``fetch_shares_outstanding``)는 다음 보고서로 넘어간다.
 
     ``se == "합계"``는 우선주가 섞여 있어 시가총액 분모로 못 쓴다. 쓰는 값은
-    ``istc_totqy``(발행주식총수)다. 유통주식수(``distb_stock_co``)는 자기주식을 뺀 값이라
-    시총을 과소계상하므로 쓰지 않는다.
+    ``istc_totqy``(발행주식총수)다. 유통주식수(``distb_stock_co``)는 자기주식을
+    뺀 값이라 시총을 과소계상하므로 쓰지 않는다.
+
+    Args:
+        rows: stockTotqySttus 응답의 ``list`` 행 목록.
+        context: 경고 로그에 붙일 호출 맥락. 비면 ``"shares_outstanding"`` 을 쓴다.
+
+    Returns:
+        ``(istc_totqy, stlm_dt, rcept_no)`` 튜플(문자열은 앞뒤 공백 제거).
+        보통주 행이 없거나, 후보가 둘 이상이거나, 모르는 라벨이 있거나,
+        ``istc_totqy`` 가 0 이하·파싱 불가면 None.
     """
-    candidates: list[dict] = []
+    candidates: list[dict[str, Any]] = []
     unknown: list[str] = []
     for row in rows:
         label = "".join((row.get("se") or "").split()).replace("의결권이", "의결권")
@@ -234,12 +303,33 @@ def _parse_shares_outstanding(rows: list[dict], context: str = "") -> tuple[int,
 
 
 class DartScraper(BaseScraper):
+    """DART OpenAPI 클라이언트.
+
+    종목코드를 DART 고유번호(corp_code)로 바꾸는 매핑을 처음 필요할 때 받아
+    인스턴스에 캐시하고(:data:`CORP_MAP_TTL` 마다 갱신), 각 ``fetch_*`` 메서드가
+    엔드포인트 하나씩을 Pydantic 모델로 돌려준다. 실패는 경고 로그와 빈 값으로,
+    일한도 소진만 :class:`DartQuotaExceededError` 로 알린다.
+
+    Attributes:
+        source: 스크레이퍼 식별자(``"dart"``).
+        base_url: DART OpenAPI 기본 URL.
+        min_delay: 요청 사이 최소 대기(초).
+        max_delay: 요청 사이 최대 대기(초).
+        api_key: DART API 인증키. 비어 있으면 모든 조회가 빈 값을 돌려준다.
+    """
+
     source: str = "dart"
     base_url: str = "https://opendart.fss.or.kr/api"
     min_delay: float = 0.3
     max_delay: float = 1.0
 
     def __init__(self, api_key: str) -> None:
+        """스크레이퍼를 만든다. 네트워크 호출은 하지 않는다.
+
+        Args:
+            api_key: DART API 인증키(``crtfc_key``). 라이브러리는 환경변수를 읽지
+                않으므로 호출자가 넘긴다.
+        """
         super().__init__()
         self.api_key = api_key
         self._corp_map: dict[str, str] = {}
@@ -252,6 +342,11 @@ class DartScraper(BaseScraper):
     # ------------------------------------------------------------------
 
     def _check_api_key(self) -> bool:
+        """API 키가 설정됐는지 확인한다. 없으면 경고 로그를 남긴다.
+
+        Returns:
+            키가 비어 있지 않으면 True, 아니면 False.
+        """
         if not self.api_key:
             logger.warning("[dart] DART API key is not configured")
             return False
@@ -263,11 +358,11 @@ class DartScraper(BaseScraper):
 
     @staticmethod
     def _check_response(
-        data: dict,
+        data: dict[str, Any],
         context: str = "",
         on_status: Callable[[str, str], None] | None = None,
     ) -> bool:
-        """DART API 응답의 status를 확인. 정상(000)이면 True.
+        """DART API 응답의 status를 확인한다.
 
         일한도 소진(020)은 False 대신 DartQuotaExceededError 를 던진다 —
         호출부가 여러 키를 순환할 때 "그냥 데이터 없음"과 구분해야 한다.
@@ -275,7 +370,18 @@ class DartScraper(BaseScraper):
         ``on_status``가 주어지면 000이 아닌 모든 status에 대해
         ``on_status(status, context)``를 호출한다 — "013(공시 없음, 정상)"과
         "010/800/900(진짜 실패)"을 구분해야 하는 호출부가, 반환 타입을 바꾸지
-        않고도 status를 직접 받아볼 수 있게 한다.
+        않고도 status를 직접 받아볼 수 있게 한다. 콜백은 020 예외보다 먼저 불린다.
+
+        Args:
+            data: DART JSON 응답 본문.
+            context: 로그·예외 메시지에 붙일 호출 맥락(예: ``"company(005930)"``).
+            on_status: 000이 아닌 status 를 받을 콜백 ``(status, context)``.
+
+        Returns:
+            정상(000)이면 True. 그 밖의 status 는 경고 로그를 남기고 False.
+
+        Raises:
+            DartQuotaExceededError: status 가 020(일한도 소진)일 때.
         """
         status = data.get("status", "")
         if status != "000" and on_status is not None:
@@ -294,7 +400,18 @@ class DartScraper(BaseScraper):
     # ------------------------------------------------------------------
 
     async def load_corp_codes(self) -> dict[str, str]:
-        """corpCode.xml ZIP을 다운로드하여 {stock_code: corp_code} 매핑을 반환."""
+        """corpCode.xml ZIP을 다운로드하여 {stock_code: corp_code} 매핑을 반환한다.
+
+        캐시가 있고 :data:`CORP_MAP_TTL` 이 지나지 않았으면 다시 받지 않는다.
+        받는 데 성공하면 캐시와 받은 시각을 갱신한다.
+
+        Returns:
+            종목코드 → DART 고유번호 매핑. API 키가 없으면 빈 딕셔너리. 다운로드나
+            파싱이 실패하면 기존 캐시(없으면 빈 딕셔너리)를 그대로 돌려준다.
+
+        Raises:
+            DartQuotaExceededError: ZIP 대신 온 JSON 오류 응답의 status 가 020일 때.
+        """
         if not self._check_api_key():
             return {}
 
@@ -343,15 +460,34 @@ class DartScraper(BaseScraper):
         return self._corp_map
 
     def get_corp_map(self) -> dict[str, str]:
-        """현재 캐시된 corp_code 매핑 반환."""
+        """현재 캐시된 corp_code 매핑을 반환한다. 네트워크 호출은 하지 않는다.
+
+        Deprecated:
+            이 레포와 유일한 소비자 어디에서도 쓰지 않는다. 다음 릴리스에서
+            제거한다. 매핑이 필요하면 :meth:`load_corp_codes` 의 반환값을 쓴다.
+
+        Returns:
+            종목코드 → DART 고유번호 매핑. 아직 받지 않았으면 빈 딕셔너리.
+        """
+        warnings.warn(
+            "DartScraper.get_corp_map is deprecated and will be removed in the next release",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         return self._corp_map
 
     def _corp_map_due(self, now: datetime) -> bool:
-        """매핑을 (다시) 받아야 하면 True.
+        """corp_code 매핑을 (다시) 받아야 하는지 판단한다.
 
         비었거나 ``CORP_MAP_TTL`` 이 지났을 때 받는다. 호출자가 직접 채운 매핑
         (``_corp_map`` 만 있고 받은 시각이 없음)은 그대로 쓴다. 실패한 직후
         ``CORP_MAP_RETRY_AFTER`` 동안은 다시 받지 않는다.
+
+        Args:
+            now: 판단 기준 시각.
+
+        Returns:
+            매핑을 (다시) 받아야 하면 True.
         """
         if self._corp_map and (
             self._corp_map_loaded_at is None or now - self._corp_map_loaded_at < CORP_MAP_TTL
@@ -361,9 +497,18 @@ class DartScraper(BaseScraper):
         return attempted is None or now - attempted >= CORP_MAP_RETRY_AFTER
 
     async def _get_corp_code(self, ticker: str) -> str | None:
-        """티커에 대응하는 DART 고유번호를 반환.
+        """티커에 대응하는 DART 고유번호를 반환한다.
 
         매핑은 처음 한 번 받고 하루마다 갱신한다. 동시에 불려도 한 번만 받는다.
+
+        Args:
+            ticker: 종목코드(6자리).
+
+        Returns:
+            DART 고유번호(8자리). 매핑에 없거나 매핑을 받지 못했으면 None.
+
+        Raises:
+            DartQuotaExceededError: 매핑을 받다가 일한도 소진 응답을 받았을 때.
         """
         async with self._corp_map_lock:
             now = datetime.now()
@@ -376,10 +521,19 @@ class DartScraper(BaseScraper):
         return code
 
     async def _require_corp_code(self, ticker: str) -> str | None:
-        """API 키가 설정돼 있고 corp_code를 찾을 수 있을 때만 그 값을 반환.
+        """API 키가 설정돼 있고 corp_code를 찾을 수 있을 때만 그 값을 반환한다.
 
         둘 중 하나라도 아니면 ``None`` — 호출부는 각자의 빈 반환값으로
         조기 반환하면 된다.
+
+        Args:
+            ticker: 종목코드(6자리).
+
+        Returns:
+            DART 고유번호. API 키가 없거나 매핑에 없으면 None.
+
+        Raises:
+            DartQuotaExceededError: 매핑을 받다가 일한도 소진 응답을 받았을 때.
         """
         if not self._check_api_key():
             return None
@@ -390,6 +544,21 @@ class DartScraper(BaseScraper):
     # ------------------------------------------------------------------
 
     async def fetch_company(self, ticker: str) -> Company | None:
+        """``company.json`` 으로 기업개황을 가져온다.
+
+        결산월(``acc_mt``)이 숫자가 아니면 12월로 둔다. 시장 구분은
+        :data:`CORP_CLS_TO_MARKET` 에 없으면(기타법인 등) None 이다.
+
+        Args:
+            ticker: 종목코드(6자리).
+
+        Returns:
+            기업개황. API 키가 없거나, corp_code 를 못 찾거나, HTTP 요청이
+            실패하거나, 응답 status 가 000이 아니면 None.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+        """
         corp_code = await self._require_corp_code(ticker)
         if not corp_code:
             return None
@@ -443,6 +612,26 @@ class DartScraper(BaseScraper):
         report_type: ReportType = ReportType.ANNUAL,
         on_status: Callable[[str, str], None] | None = None,
     ) -> FinancialStatement | None:
+        """``fnlttSinglAcnt`` 로 한 종목의 주요 재무제표 계정을 가져온다.
+
+        연결(CFS)을 개별(OFS)보다 우선하고, 손익 항목은 전년동기 값과 YoY(%)도
+        채운다(:func:`_parse_financial_rows`).
+
+        Args:
+            ticker: 종목코드(6자리).
+            year: 사업연도.
+            report_type: 보고서 종류. 기본은 사업보고서.
+            on_status: 000이 아닌 응답 status 를 ``(status, context)`` 로 받을 콜백.
+                013(공시 없음)과 진짜 실패를 구분할 때 쓴다.
+
+        Returns:
+            재무제표. 응답에 매핑된 계정이 없으면 값이 모두 None 인 객체.
+            API 키가 없거나, corp_code 를 못 찾거나, HTTP 요청이 실패하거나,
+            응답 status 가 000이 아니면(공시 없음 포함) None.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+        """
         corp_code = await self._require_corp_code(ticker)
         if not corp_code:
             return None
@@ -495,6 +684,21 @@ class DartScraper(BaseScraper):
         ``on_status``가 주어지면 청크(최대 :data:`MULTI_BATCH_SIZE`종목)별 호출의
         DART status가 000이 아닐 때마다 호출된다 — "013(공시 없음)"과 실제 실패
         status를 호출부가 직접 구분할 수 있게 한다.
+
+        Args:
+            tickers: 종목코드 목록. 길이 제한은 없다.
+            year: 사업연도.
+            report_type: 보고서 종류. 기본은 사업보고서.
+            on_status: 청크별 000이 아닌 status 를 ``(status, context)`` 로 받을 콜백.
+
+        Returns:
+            ``tickers`` 의 모든 종목을 키로 갖는 딕셔너리. 값은 재무제표이고,
+            API 키가 없거나, corp_code 를 못 찾거나, 공시가 없거나, 그 청크의
+            요청·응답이 실패한 종목은 None.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+                앞선 청크의 결과는 버려진다.
         """
         result: dict[str, FinancialStatement | None] = dict.fromkeys(tickers, None)
         if not self._check_api_key():
@@ -535,7 +739,7 @@ class DartScraper(BaseScraper):
             if not self._check_response(data, context, on_status=on_status):
                 continue
 
-            by_corp: dict[str, list[dict]] = {}
+            by_corp: dict[str, list[dict[str, Any]]] = {}
             for item in data.get("list", []):
                 by_corp.setdefault(item.get("corp_code", ""), []).append(item)
 
@@ -566,6 +770,18 @@ class DartScraper(BaseScraper):
         ``knowledge_date``(``rcept_no`` 앞 8자리, 공시 접수일)는 서로 다른
         시점이다 — 그 수치가 가리키는 날과 그걸 알게 된 날을 구분해야 하는
         point-in-time 용도로 둘 다 남긴다.
+
+        Args:
+            ticker: 종목코드(6자리).
+            year: 사업연도.
+            on_status: 보고서별 000이 아닌 status 를 ``(status, context)`` 로 받을 콜백.
+
+        Returns:
+            처음 값이 잡힌 보고서의 발행주식수. API 키가 없거나, corp_code 를 못
+            찾거나, 네 보고서 모두 요청 실패·실패 status·보통주 행 판정 실패면 None.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
         corp_code = await self._require_corp_code(ticker)
         if not corp_code:
@@ -616,6 +832,20 @@ class DartScraper(BaseScraper):
     # ------------------------------------------------------------------
 
     async def fetch_dividends(self, ticker: str, year: int) -> Dividend | None:
+        """``alotMatter.json`` 으로 사업보고서의 배당 사항을 가져온다.
+
+        Args:
+            ticker: 종목코드(6자리).
+            year: 사업연도. 사업보고서(11011)만 조회한다.
+
+        Returns:
+            배당 정보. 응답 행에 해당 항목이 없으면 그 필드는 None 이다.
+            API 키가 없거나, corp_code 를 못 찾거나, HTTP 요청이 실패하거나,
+            응답 status 가 000이 아니면 None.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+        """
         corp_code = await self._require_corp_code(ticker)
         if not corp_code:
             return None
@@ -643,7 +873,7 @@ class DartScraper(BaseScraper):
         if not self._check_response(data, f"dividends({ticker},{year})"):
             return None
 
-        items: list[dict] = data.get("list", [])
+        items: list[dict[str, Any]] = data.get("list", [])
         parsed = _parse_dividend_rows(items)
         return Dividend(ticker=ticker, year=year, **parsed)
 
@@ -652,6 +882,22 @@ class DartScraper(BaseScraper):
     # ------------------------------------------------------------------
 
     async def fetch_shareholders(self, ticker: str, year: int) -> list[Shareholder]:
+        """``hyslrSttus.json`` 으로 사업보고서의 최대주주·특수관계인 현황을 가져온다.
+
+        이름이 빈 행은 건너뛴다. 보유주식수·지분율을 읽지 못하면 0 으로 둔다.
+
+        Args:
+            ticker: 종목코드(6자리).
+            year: 사업연도. 사업보고서(11011)만 조회하고 ``report_date`` 에
+                연도를 넣는다.
+
+        Returns:
+            주주 목록. API 키가 없거나, corp_code 를 못 찾거나, HTTP 요청이
+            실패하거나, 응답 status 가 000이 아니면 빈 리스트.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+        """
         corp_code = await self._require_corp_code(ticker)
         if not corp_code:
             return []
@@ -699,6 +945,22 @@ class DartScraper(BaseScraper):
     # ------------------------------------------------------------------
 
     async def fetch_executives(self, ticker: str, year: int) -> list[Executive]:
+        """``exctvSttus.json`` 으로 사업보고서의 임원 현황을 가져온다.
+
+        이름이 빈 행은 건너뛴다. ``rgist_exctv_at`` 이 ``"등기임원"`` 이면
+        등기임원으로 본다.
+
+        Args:
+            ticker: 종목코드(6자리).
+            year: 사업연도. 사업보고서(11011)만 조회한다.
+
+        Returns:
+            임원 목록. API 키가 없거나, corp_code 를 못 찾거나, HTTP 요청이
+            실패하거나, 응답 status 가 000이 아니면 빈 리스트.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+        """
         corp_code = await self._require_corp_code(ticker)
         if not corp_code:
             return []
@@ -749,9 +1011,31 @@ class DartScraper(BaseScraper):
     # Main scrape
     # ------------------------------------------------------------------
 
-    async def scrape(self) -> dict:
-        """전체 DART 데이터를 수집하여 dict로 반환."""
-        empty = {
+    async def scrape(self) -> dict[str, list[Any]]:
+        """corp_code 매핑의 모든 종목에 대해 DART 데이터를 수집하여 dict로 반환한다.
+
+        종목마다 기업개황·직전 사업연도 연간 재무제표·배당·최대주주·임원을
+        차례로 호출한다(약 4천 종목 × 5회).
+
+        Deprecated:
+            서버 시절의 일괄 수집기다. 이 레포와 유일한 소비자 어디에서도 쓰지 않으며
+            다음 릴리스에서 제거한다. 필요한 ``fetch_*`` 메서드를 직접 호출한다.
+
+        Returns:
+            ``companies``·``financials``·``dividends``·``shareholders``·
+            ``executives`` 키에 각 모델 리스트를 담은 딕셔너리. API 키가 없거나
+            매핑을 받지 못하면 모든 값이 빈 리스트.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+                그때까지 모은 결과는 버려진다.
+        """
+        warnings.warn(
+            "DartScraper.scrape is deprecated and will be removed in the next release",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        empty: dict[str, list[Any]] = {
             "companies": [], "financials": [], "dividends": [],
             "shareholders": [], "executives": [],
         }

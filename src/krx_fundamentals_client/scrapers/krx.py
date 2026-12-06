@@ -1,9 +1,18 @@
+"""KRX 정보데이터시스템(data.krx.co.kr) CSV 스크래퍼.
+
+OTP 를 받아 CSV 를 내려받는 2단계 방식으로 투자지표·시가총액·상장주식수·업종별 시세를
+모은다. 이 경로는 2026-08·2026-12 실측 기준 막혀 있어 ``KrxBlockedError`` 를 낸다
+(docs/krx-blocked.md). 종목별 투자지표는 ``NaverScraper`` 로 받는다.
+"""
+
 from __future__ import annotations
 
 import csv
 import io
 import logging
+import warnings
 from datetime import datetime, timedelta
+from typing import Any
 
 import httpx
 
@@ -27,6 +36,7 @@ _BLOCKED_HINT = (
     "https://github.com/younghwan91/krx-fundamentals-client/blob/main/docs/krx-blocked.md"
 )
 
+
 class KrxBlockedError(RuntimeError):
     """KRX 가 자동 수집을 막아 데이터를 주지 않는다.
 
@@ -43,7 +53,13 @@ MARKET_CODE = {
 
 
 def _recent_business_day() -> str:
-    """Return the most recent likely business day as YYYYMMDD."""
+    """가장 최근의 영업일로 보이는 날짜를 돌려준다.
+
+    토·일이면 직전 금요일로 당긴다. 공휴일은 고려하지 않는다.
+
+    Returns:
+        ``YYYYMMDD`` 문자열.
+    """
     today = datetime.now()
     weekday = today.weekday()
     if weekday == 5:  # Saturday
@@ -54,7 +70,16 @@ def _recent_business_day() -> str:
 
 
 def _decode_csv(content: bytes) -> str:
-    """Decode KRX CSV content, trying UTF-8 with BOM first, then cp949."""
+    """KRX CSV 바이트를 문자열로 디코딩한다.
+
+    utf-8-sig·utf-8·cp949·euc-kr 순서로 시도한다.
+
+    Args:
+        content: 내려받은 CSV 바이트.
+
+    Returns:
+        디코딩한 문자열. 모두 실패하면 utf-8 로 읽고 깨진 글자는 대체 문자로 바꾼다.
+    """
     for encoding in ("utf-8-sig", "utf-8", "cp949", "euc-kr"):
         try:
             return content.decode(encoding)
@@ -64,7 +89,14 @@ def _decode_csv(content: bytes) -> str:
 
 
 def _parse_csv_rows(text: str) -> tuple[list[str], list[list[str]]]:
-    """Parse CSV text into (headers, rows). Returns empty lists on failure."""
+    """CSV 문자열을 헤더와 데이터 행으로 나눈다.
+
+    Args:
+        text: CSV 문자열.
+
+    Returns:
+        ``(headers, rows)``. 헤더 외에 데이터 행이 없으면 ``([], [])``.
+    """
     reader = csv.reader(io.StringIO(text.strip()))
     rows = list(reader)
     if len(rows) < 2:
@@ -73,6 +105,19 @@ def _parse_csv_rows(text: str) -> tuple[list[str], list[list[str]]]:
 
 
 class KrxScraper(BaseScraper):
+    """KRX 정보데이터시스템 전종목 통계 CSV 스크래퍼.
+
+    공개 ``fetch_*`` 메서드는 모두 OTP 2단계 다운로드를 거치며, 지금은 차단되어
+    ``KrxBlockedError`` 를 낸다.
+
+    Attributes:
+        source: 로그 접두어 ``"krx"``.
+        base_url: KRX 정보데이터시스템 기본 URL.
+        min_delay: 요청 전 무작위 지연의 하한(1.0초).
+        max_delay: 요청 전 무작위 지연의 상한(3.0초).
+        timeout: httpx 클라이언트 타임아웃(30초).
+    """
+
     source = "krx"
     base_url = "http://data.krx.co.kr"
     min_delay = 1.0
@@ -83,8 +128,21 @@ class KrxScraper(BaseScraper):
     #  OTP two-step download
     # ------------------------------------------------------------------ #
 
-    async def _get_otp(self, params: dict) -> str:
-        """Step 1: request a one-time password token from KRX."""
+    async def _get_otp(self, params: dict[str, Any]) -> str:
+        """1단계: KRX 에서 일회용 OTP 토큰을 받는다.
+
+        Args:
+            params: OTP 발급 폼 파라미터(``url``·``mktId``·``trdDd`` 등).
+
+        Returns:
+            OTP 토큰 문자열.
+
+        Raises:
+            KrxBlockedError: OTP 발급이 401·403 이거나 응답이 ``LOGOUT`` 일 때.
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 401·403 이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
         try:
             resp = await self.fetch_post(
                 OTP_URL,
@@ -105,7 +163,19 @@ class KrxScraper(BaseScraper):
         return otp
 
     async def _download_csv(self, otp: str) -> str:
-        """Step 2: exchange the OTP for CSV data."""
+        """2단계: OTP 를 내고 CSV 데이터를 받는다.
+
+        Args:
+            otp: ``_get_otp`` 가 받은 토큰.
+
+        Returns:
+            디코딩한 CSV 문자열.
+
+        Raises:
+            KrxBlockedError: CSV 다운로드가 401·403 일 때.
+            httpx.HTTPStatusError: 401·403 이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
         try:
             resp = await self.fetch_post(
                 DOWNLOAD_URL,
@@ -121,9 +191,23 @@ class KrxScraper(BaseScraper):
         return _decode_csv(resp.content)
 
     async def _fetch_stat_csv(
-        self, url_code: str, extra_params: dict,
+        self, url_code: str, extra_params: dict[str, Any],
     ) -> tuple[list[str], list[list[str]]]:
-        """MDCSTAT 통계 CSV를 OTP 2단계로 내려받아 (headers, rows)로 반환."""
+        """MDCSTAT 통계 CSV를 OTP 2단계로 내려받아 헤더와 행으로 나눈다.
+
+        Args:
+            url_code: 통계 화면 코드(``"dbms/MDC/STAT/standard/MDCSTAT03501"`` 등).
+            extra_params: 공통 파라미터에 더할 화면별 파라미터.
+
+        Returns:
+            ``(headers, rows)``. 데이터 행이 없으면 ``([], [])``.
+
+        Raises:
+            KrxBlockedError: KRX 가 OTP 발급이나 CSV 다운로드를 막았을 때.
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
         params = {
             "locale": "ko_KR",
             "csvxls_isNo": "false",
@@ -142,7 +226,22 @@ class KrxScraper(BaseScraper):
     async def fetch_investment_ratios(
         self, market: Market, trd_dd: str | None = None,
     ) -> list[InvestmentRatio]:
-        """PER/PBR/배당수익률 전종목 데이터를 수집한다."""
+        """PER/PBR/배당수익률 전종목 데이터를 수집한다(MDCSTAT03501).
+
+        Args:
+            market: ``Market.KOSPI`` 또는 ``Market.KOSDAQ``.
+            trd_dd: 기준일 ``YYYYMMDD``. None 이면 최근 영업일.
+
+        Returns:
+            종목별 ``InvestmentRatio`` 목록. 지원하지 않는 시장이거나 데이터가
+            없으면 빈 리스트. 형식이 깨진 행은 건너뛴다.
+
+        Raises:
+            KrxBlockedError: KRX 가 자동 수집을 막았을 때.
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
         date = trd_dd or _recent_business_day()
         mkt_id = MARKET_CODE.get(market)
         if mkt_id is None:
@@ -197,7 +296,22 @@ class KrxScraper(BaseScraper):
     async def fetch_market_cap(
         self, market: Market, trd_dd: str | None = None,
     ) -> dict[str, float]:
-        """전종목 시세에서 ticker → 시가총액(억원) 매핑을 반환한다."""
+        """전종목 시세(MDCSTAT01501)에서 ticker → 시가총액(억원) 매핑을 만든다.
+
+        Args:
+            market: ``Market.KOSPI`` 또는 ``Market.KOSDAQ``.
+            trd_dd: 기준일 ``YYYYMMDD``. None 이면 최근 영업일.
+
+        Returns:
+            ``{종목코드: 시가총액(억원)}``. 지원하지 않는 시장이거나 데이터·시가총액
+            컬럼이 없으면 빈 dict. 형식이 깨졌거나 값이 없는 행은 건너뛴다.
+
+        Raises:
+            KrxBlockedError: KRX 가 자동 수집을 막았을 때.
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
         date = trd_dd or _recent_business_day()
         mkt_id = MARKET_CODE.get(market)
         if mkt_id is None:
@@ -245,7 +359,7 @@ class KrxScraper(BaseScraper):
     async def fetch_listed_shares(
         self, market: Market, trd_dd: str | None = None,
     ) -> dict[str, int]:
-        """전종목 시세에서 ticker → 상장주식수 매핑을 반환한다.
+        """전종목 시세에서 ticker → 상장주식수 매핑을 만든다.
 
         시가총액과 동일한 MDCSTAT01501(전종목 시세) CSV에 상장주식수가 함께 담겨
         있다. ``trd_dd``를 넘기면 과거 임의 거래일의 스냅샷도 받을 수 있으므로,
@@ -259,6 +373,21 @@ class KrxScraper(BaseScraper):
         예전 docstring 은 "인증 없이 전 종목을 한 번에 받을 수 있다" 고 적고
         있었다 — 이 메서드를 새로 쓰는 사람이 가장 먼저 읽고 가장 크게 속는
         문장이라 남겨두지 않는다.
+
+        Args:
+            market: ``Market.KOSPI`` 또는 ``Market.KOSDAQ``.
+            trd_dd: 기준일 ``YYYYMMDD``. None 이면 최근 영업일.
+
+        Returns:
+            ``{종목코드: 상장주식수}``. 지원하지 않는 시장이거나 데이터가 없거나
+            ``상장주식수``·``종목코드`` 컬럼이 없으면 빈 dict. 형식이 깨졌거나
+            값이 없는 행은 건너뛴다.
+
+        Raises:
+            KrxBlockedError: KRX 가 자동 수집을 막았을 때(현재 상태).
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
         """
         date = trd_dd or _recent_business_day()
         mkt_id = MARKET_CODE.get(market)
@@ -302,7 +431,21 @@ class KrxScraper(BaseScraper):
     async def fetch_sectors(
         self, trd_dd: str | None = None,
     ) -> list[SectorOverview]:
-        """KSE 업종별 시세를 수집한다."""
+        """KSE 업종별 시세를 수집한다(MDCSTAT03901).
+
+        Args:
+            trd_dd: 기준일 ``YYYYMMDD``. None 이면 최근 영업일.
+
+        Returns:
+            업종별 ``SectorOverview`` 목록. 데이터가 없으면 빈 리스트.
+            업종명이 없거나 형식이 깨진 행은 건너뛴다.
+
+        Raises:
+            KrxBlockedError: KRX 가 자동 수집을 막았을 때.
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
         date = trd_dd or _recent_business_day()
 
         headers, rows = await self._fetch_stat_csv(
@@ -346,7 +489,22 @@ class KrxScraper(BaseScraper):
     async def _enrich_ratios(
         self, ratios: list[InvestmentRatio], market: Market, trd_dd: str | None = None,
     ) -> list[InvestmentRatio]:
-        """Attach market_cap values to ratio entries."""
+        """투자지표 목록에 시가총액(억원)을 채워 넣는다.
+
+        Args:
+            ratios: 채울 ``InvestmentRatio`` 목록. 제자리에서 바뀐다.
+            market: 시가총액을 받을 시장.
+            trd_dd: 기준일 ``YYYYMMDD``. None 이면 최근 영업일.
+
+        Returns:
+            같은 ``ratios`` 목록. 시가총액이 없는 종목은 그대로 둔다.
+
+        Raises:
+            KrxBlockedError: KRX 가 자동 수집을 막았을 때.
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
         cap_map = await self.fetch_market_cap(market, trd_dd=trd_dd)
         for r in ratios:
             if r.ticker in cap_map:
@@ -357,8 +515,26 @@ class KrxScraper(BaseScraper):
     #  Main entry point
     # ------------------------------------------------------------------ #
 
-    async def scrape(self) -> dict:
-        """Collect PER/PBR/시가총액 for KOSPI+KOSDAQ and sector data."""
+    async def scrape(self) -> dict[str, Any]:
+        """KOSPI·KOSDAQ 의 PER/PBR/시가총액과 업종별 시세를 모은다.
+
+        Deprecated:
+            레포와 소비자 어디에서도 쓰지 않는다. 다음 릴리스에서 지운다.
+
+        Returns:
+            ``{"ratios": list[InvestmentRatio], "sectors": list[SectorOverview]}``.
+
+        Raises:
+            KrxBlockedError: KRX 가 자동 수집을 막았을 때.
+            ValueError: OTP 응답이 비었거나 500자를 넘을 때.
+            httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
+        warnings.warn(
+            "KrxScraper.scrape is deprecated and will be removed in the next release",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         trd_dd = _recent_business_day()
         all_ratios: list[InvestmentRatio] = []
 

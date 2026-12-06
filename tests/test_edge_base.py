@@ -98,6 +98,15 @@ def test_parse_int_non_finite_returns_default(value):
 # ---------------------------------------------------------------- make_id
 
 
+_ignore_deprecation = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
+
+def test_make_id_warns_deprecated():
+    with pytest.deprecated_call():
+        BaseScraper.make_id("dart", "abc")
+
+
+@_ignore_deprecation
 def test_make_id_is_deterministic_md5_prefix():
     expected = "dart:" + hashlib.md5(b"abc").hexdigest()[:12]
     assert BaseScraper.make_id("dart", "abc") == expected
@@ -107,6 +116,7 @@ def test_make_id_is_deterministic_md5_prefix():
     assert len(BaseScraper.make_id("x", "")) == len("x:") + 12
 
 
+@_ignore_deprecation
 def test_make_id_handles_non_ascii_key():
     expected = "dart:" + hashlib.md5("삼성전자".encode()).hexdigest()[:12]
     assert BaseScraper.make_id("dart", "삼성전자") == expected
