@@ -519,6 +519,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     Raises:
         SystemExit: 인자가 잘못됐거나 ``--help`` 를 줬을 때 (argparse 가 올린다).
     """
+    ensure_korean_streams()  # argparse 의 --help·사용법 오류(한글)보다 먼저
     parser = argparse.ArgumentParser(
         prog="krx-fundamentals",
         description=(
@@ -547,7 +548,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     fmt = "json" if args.json else "csv" if args.csv else "table"
-    ensure_korean_streams()
     ascii_only = stdout_needs_ascii()
     if args.financials is None:
         return asyncio.run(run(args.stocks, fmt, args.sort, ascii_only=ascii_only))

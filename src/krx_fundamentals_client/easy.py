@@ -358,6 +358,10 @@ async def _financials(
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
         DartQuotaExceededError: DART 일한도를 다 썼을 때.
     """
+    if not stocks:
+        if not api_key or not api_key.strip():
+            await open_dart(api_key)  # 빈 키는 네트워크 전에 DartKeyError
+        return []  # corpCode 목록을 받을 까닭이 없다
     tickers, dart = await _open_for(stocks, api_key)
     try:
         return await fetch_financials_by_year(dart, tickers, years, report_type)
