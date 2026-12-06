@@ -47,6 +47,7 @@ MAX_FINANCIAL_YEARS = 10
 
 #: ``--financials`` 가 DART 키를 읽는 환경변수 이름. 라이브러리가 아니라 CLI 만 읽는다.
 DART_API_KEY_ENV = "DART_API_KEY"
+_QUOTA_MESSAGE = "DART API 일일 호출 한도를 다 썼습니다. 내일 다시 시도하세요."
 
 
 @dataclass(frozen=True)
@@ -439,16 +440,16 @@ async def run_financials(
         print(e, file=sys.stderr)
         return 1
     except DartQuotaExceededError:
-        print("DART API 일일 호출 한도를 다 썼습니다. 내일 다시 시도하세요.", file=sys.stderr)
+        print(_QUOTA_MESSAGE, file=sys.stderr)
         return 1
     found: list[tuple[str, str, list[FinancialStatement]]] = []
+    quota_hit = False
     try:
         for q, code in targets:
             fetched = [await dart.fetch_financials(code, y) for y in span]
             found.append((q, code, [fs for fs in fetched if fs is not None]))
     except DartQuotaExceededError:
-        print("DART API 일일 호출 한도를 다 썼습니다. 내일 다시 시도하세요.", file=sys.stderr)
-        return 1
+        quota_hit = True  # 그 전에 받은 종목은 아래에서 그대로 출력한다
     finally:
         await dart.close()
 
@@ -457,21 +458,23 @@ async def run_financials(
             missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
             print(missing, file=sys.stderr)
     found = [f for f in found if f[2]]
-    if not found:
+    if found:
+        if fmt != "table":
+            print_models([fs for _, _, sts in found for fs in sts], FinancialStatement, fmt)
+        else:
+            blocks = []
+            for q, code, statements in found:
+                title = code if q.upper() == code else f"{q} ({code})"
+                blocks.append(render_financials(title, statements, ascii_only))
+            print("\n\n".join(blocks))
+            print(
+                "\n출처: DART 사업보고서(연결 우선, 없으면 개별)"
+                " · 투자 판단의 근거가 아닌 참고용 수치입니다."
+            )
+    if quota_hit:
+        print(_QUOTA_MESSAGE, file=sys.stderr)
         return 1
-    if fmt != "table":
-        print_models([fs for _, _, sts in found for fs in sts], FinancialStatement, fmt)
-        return 0
-    blocks = []
-    for q, code, statements in found:
-        title = code if q.upper() == code else f"{q} ({code})"
-        blocks.append(render_financials(title, statements, ascii_only))
-    print("\n\n".join(blocks))
-    print(
-        "\n출처: DART 사업보고서(연결 우선, 없으면 개별)"
-        " · 투자 판단의 근거가 아닌 참고용 수치입니다."
-    )
-    return 0
+    return 0 if found else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

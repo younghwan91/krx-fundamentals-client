@@ -283,7 +283,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 ## 왜 이렇게 만들었나
 
 - **서버가 아닌 라이브러리:** FastAPI·캐시·스케줄러를 걷어내고 라이브러리로 바꿨습니다([kiwoom-client](https://github.com/younghwan91/kiwoom-client), [krx-news-client](https://github.com/younghwan91/krx-news-client)와 같은 구조입니다).
-- **실패를 구분하는 설계:** DART 일한도 소진은 `DartQuotaExceededError` 예외로, 공시 없음은 `None`으로 돌려줍니다. `on_status` 콜백을 넘기면 반환 타입을 바꾸지 않고 DART status 코드(013, 010, 800, 900)를 받아볼 수 있습니다.
+- **실패를 구분하는 설계:** DART 일한도 소진은 `DartQuotaExceededError` 예외로, 공시 없음은 `None`으로 돌려줍니다. `on_status` 콜백을 넘기면 반환 타입을 바꾸지 않고 DART status 코드(013, 010, 800, 900)와 요청 실패(`transport`·`invalid_json`)를 받아볼 수 있습니다. 한도가 중간에 떨어지면 그때까지 받은 결과가 예외의 `partial`에 남습니다.
 - **막힌 경로의 투명한 공개:** KRX 경로가 막힌 것을 빈 결과로 숨기지 않고 `KrxBlockedError`로 알리며, [docs/krx-blocked.md](docs/krx-blocked.md)에 코드 추적까지 기록했습니다.
 
 ## 주의할 점

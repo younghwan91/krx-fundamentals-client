@@ -135,7 +135,7 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 ## Why it is built this way
 
 - **A library, not a server:** FastAPI, cache and scheduler were removed in favor of a client library, matching [kiwoom-client](https://github.com/younghwan91/kiwoom-client) and [krx-news-client](https://github.com/younghwan91/krx-news-client).
-- **Explicit failure semantics:** A spent DART daily quota raises `DartQuotaExceededError`, while a missing filing returns `None`. Pass an `on_status` callback to receive raw DART status codes (013, 010, 800, 900) without changing the return type.
+- **Explicit failure semantics:** A spent DART daily quota raises `DartQuotaExceededError`, while a missing filing returns `None`. Pass an `on_status` callback to receive raw DART status codes (013, 010, 800, 900) without changing the return type. Request failures arrive as `transport` or `invalid_json`, and when the quota runs out midway, results fetched so far stay on the exception's `partial`.
 - **Blocked paths documented openly:** A blocked KRX path raises `KrxBlockedError` instead of hiding behind an empty result; [docs/krx-blocked.md](docs/krx-blocked.md) traces it through the code.
 
 ## Caveats
