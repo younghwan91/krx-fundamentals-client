@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, overload
+from typing import Any, Self, overload
 
 import httpx
 
@@ -41,9 +41,11 @@ def parse_float(value: object) -> float | None:
     if text in ("", "-", "N/A"):
         return None
     try:
-        return float(text.replace(",", ""))
+        number = float(text.replace(",", ""))
     except (ValueError, TypeError):
         return None
+    # "nan"·"inf" 는 float() 가 받지만 숫자 값이 아니다 — int() 에서 터지고 표에 nan 이 찍힌다
+    return number if math.isfinite(number) else None
 
 
 @overload
@@ -289,6 +291,21 @@ class BaseScraper(ABC):
             yield
         finally:
             _PACER.reset(token)
+    async def __aenter__(self) -> Self:
+        """``async with`` 로 쓸 때 자신을 돌려준다. 클라이언트는 첫 요청 때 만든다.
+
+        Returns:
+            이 스크레이퍼.
+        """
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        """``async with`` 블록을 나갈 때(예외가 나도) :meth:`close` 를 부른다.
+
+        Args:
+            *exc_info: 블록에서 난 예외 정보. 쓰지 않고, 예외는 그대로 전파된다.
+        """
+        await self.close()
 
     async def _throttle(self) -> None:
         """요청 전에 ``min_delay``~``max_delay`` 초 사이 무작위로 기다린다.

@@ -59,23 +59,22 @@ def test_same_name_differs(a, b):
 # ---------------------------------------------------------------- is_ticker
 
 
-@pytest.mark.parametrize("query", ["005930", "0126Z0", "0126z0", "ABCDEF", "abcdef"])
+@pytest.mark.parametrize("query", ["005930", "0126Z0", "0126z0", "0001A0"])
 def test_is_ticker_true(query):
     assert easy.is_ticker(query)
 
 
 @pytest.mark.parametrize(
     "query",
-    ["", "00593", "0059300", "삼성전자", " 005930", "005930 ", "00-593", "005_30", "A0059"],
+    [
+        "", "00593", "0059300", "삼성전자", " 005930", "005930 ", "00-593", "005_30",
+        "A0059", "ABCDEF", "abcdef", "SAMSNG", "A05930",
+    ],
 )
 def test_is_ticker_false(query):
     assert not easy.is_ticker(query)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="AUDIT: is_ticker uses '$', so a trailing newline still matches",
-)
 def test_is_ticker_rejects_trailing_newline():
     assert not easy.is_ticker("005930\n")
 

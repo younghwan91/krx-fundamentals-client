@@ -103,16 +103,13 @@ import asyncio
 from krx_fundamentals_client import DartScraper
 
 async def main():
-    dart = DartScraper(api_key="...")
-    try:
+    async with DartScraper(api_key="...") as dart:   # closes the connection on exit
         company = await dart.fetch_company("005930")
         print(company.name, company.ceo)
         for year in range(2018, 2026):
             fs = await dart.fetch_financials("005930", year)   # annual report, consolidated first (separate as fallback)
             if fs:
                 print(year, f"revenue {fs.revenue:,.0f}", f"operating income {fs.operating_income:,.0f}")
-    finally:
-        await dart.close()
 
 asyncio.run(main())
 ```
