@@ -205,6 +205,24 @@ def test_main_switches_cp1252_stderr_to_utf8(fake_naver, monkeypatch):
     assert "찾지 못했습니다" in raw.getvalue().decode("utf-8")
 
 
+def test_help_and_usage_errors_on_cp1252(monkeypatch):
+    # argparse 의 --help(한글 설명)·사용법 오류도 UTF-8 로 나가야 한다
+    import sys
+
+    out = _cp1252_stream(monkeypatch, "stdout")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+    assert exc.value.code == 0
+    sys.stdout.flush()
+    assert "종목명" in out.getvalue().decode("utf-8")
+
+    err = _cp1252_stream(monkeypatch, "stderr")
+    with pytest.raises(SystemExit):
+        cli.main(["005930", "--financials", "99"])
+    sys.stderr.flush()
+    assert "1~10" in err.getvalue().decode("utf-8")
+
+
 def test_main_keeps_utf8_stdout_bars_after_switch(fake_naver, monkeypatch):
     # cp1252 를 UTF-8 로 바꾼 뒤에는 막대 글자도 그대로 쓴다
     import sys
