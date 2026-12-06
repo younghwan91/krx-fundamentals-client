@@ -41,15 +41,11 @@ def test_krw_eok_edges(value, expected):
     assert cli._krw_eok(value) == expected
 
 
-@pytest.mark.xfail(
-    strict=False, reason="AUDIT: tiny negatives round to 0 but keep the sign ('-0억')"
-)
 @pytest.mark.parametrize("value", [-0.4, -0.0001])
 def test_krw_eok_small_negative_has_no_sign(value):
     assert cli._krw_eok(value) == "0억"
 
 
-@pytest.mark.xfail(strict=False, reason="AUDIT: _won(-3천만원) prints '-0억'")
 def test_won_small_loss_has_no_sign():
     assert cli._won(-3e7) == "0억"
 

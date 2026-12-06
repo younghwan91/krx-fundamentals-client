@@ -113,16 +113,13 @@ import asyncio
 from krx_fundamentals_client import DartScraper
 
 async def main():
-    dart = DartScraper(api_key="...")
-    try:
+    async with DartScraper(api_key="...") as dart:   # 블록을 나가면 연결을 닫는다
         company = await dart.fetch_company("005930")
         print(company.name, company.ceo)
         for year in range(2018, 2026):
             fs = await dart.fetch_financials("005930", year)   # 사업보고서, 연결 우선(없으면 개별)
             if fs:
                 print(year, f"매출 {fs.revenue:,.0f}", f"영업이익 {fs.operating_income:,.0f}")
-    finally:
-        await dart.close()
 
 asyncio.run(main())
 ```

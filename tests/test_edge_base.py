@@ -81,14 +81,15 @@ def test_parse_int_default(value):
     assert parse_int(value, default=-1) == -1
 
 
+@pytest.mark.parametrize("value", ["nan", "NaN", "inf", "-inf", "Infinity"])
+def test_parse_float_rejects_non_finite(value):
+    assert parse_float(value) is None
+
+
 def test_parse_int_zero_is_not_replaced_by_default():
     assert parse_int("0", default=99) == 0
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="AUDIT: parse_int('nan'/'inf') raises instead of returning default",
-)
 @pytest.mark.parametrize("value", ["nan", "inf"])
 def test_parse_int_non_finite_returns_default(value):
     # parse_float 가 "nan"·"inf" 를 float 로 받고, int() 가 예외를 낸다
@@ -298,3 +299,19 @@ async def test_close_without_client_is_noop():
     scraper = _Dummy()
     await scraper.close()
     assert scraper._client is None
+
+
+async def test_async_with_closes_client():
+    async with _Dummy() as scraper:
+        client = await scraper.get_client()
+        assert not client.is_closed
+    assert client.is_closed
+    assert scraper._client is None
+
+
+async def test_async_with_closes_on_error():
+    with pytest.raises(RuntimeError, match="boom"):
+        async with _Dummy() as scraper:
+            client = await scraper.get_client()
+            raise RuntimeError("boom")
+    assert client.is_closed

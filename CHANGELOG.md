@@ -3,6 +3,7 @@
 ## 다음 버전
 
 ### 추가
+- 모든 스크레이퍼를 `async with DartScraper(api_key=...) as dart:` 처럼 쓸 수 있습니다. 블록을 나가면(예외가 나도) 연결을 닫습니다 (#44).
 - 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`.
 - `NaverConsensusScraper`를 `krx_fundamentals_client`에서 바로 import 합니다(기존 경로도 그대로).
 - `to_dataframe`: 모델(또는 리스트)을 pandas DataFrame 으로 바꿉니다. 선택 설치 `pip install "krx-fundamentals-client[pandas]"`.
@@ -18,6 +19,9 @@
 - 서버 시절에 쓰던 `DartScraper.scrape()`·`NaverScraper.scrape()`·`NaverConsensusScraper.scrape()`·`KrxScraper.scrape()`, `BaseScraper.make_id()`, `DartScraper.get_corp_map()` 은 `DeprecationWarning` 을 내고 다음 릴리스에서 사라집니다. 레포 안과 알려진 사용처에서 부르는 곳이 없습니다.
 
 ### 고침
+- `parse_float`·`parse_int` 가 `"nan"`·`"inf"` 를 숫자로 받지 않습니다(`parse_int("nan")` 이 `ValueError` 로 죽던 것) (#43).
+- 종목코드 판정은 숫자로 시작하는 6자리만 코드로 봅니다. `"SAMSNG"` 같은 영문 6자와 끝 개행이 붙은 코드는 이름 검색으로 갑니다 (#43).
+- CLI: 1억 미만 손실이 `-0억` 대신 `0억` 으로 찍힙니다 (#43).
 - DART API 키가 로그에 남지 않습니다. 요청 실패 로그에 URL(쿼리의 `crtfc_key`)과 트레이스백 대신 `HTTP 500`·`ConnectError` 같은 요약만 적습니다.
 - DART `corp_code` 매핑: 다운로드가 실패해도 종목마다 다시 받지 않고 5분 뒤에 다시 시도합니다. 24시간이 지나면 실제로 갱신하고, 동시에 불려도 한 번만 받습니다.
 - 재시도: 408·429 를 뺀 4xx(401·403·404 등)는 다시 보내지 않고, 마지막 시도 뒤에 기다리지 않습니다(잘못된 코드 하나에 약 17초 걸리던 것). `max_retries` 가 1 미만이면 `ValueError`.
