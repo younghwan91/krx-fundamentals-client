@@ -340,14 +340,17 @@ def _parse_corp_zip(content: bytes) -> dict[str, str]:
     """
     mapping: dict[str, str] = {}
     with zipfile.ZipFile(io.BytesIO(content)) as zf, zf.open(zf.namelist()[0]) as fh:
-        for _, el in ET.iterparse(fh):
-            if el.tag != "list":
+        root: ET.Element | None = None
+        for event, el in ET.iterparse(fh, events=("start", "end")):
+            if root is None:
+                root = el  # 첫 start 가 <result>
+            if event != "end" or el.tag != "list":
                 continue
             stock_code = (el.findtext("stock_code") or "").strip()
             corp_code = (el.findtext("corp_code") or "").strip()
             if stock_code and corp_code:
                 mapping[stock_code] = corp_code
-            el.clear()
+            root.clear()  # 읽은 <list> 를 루트에서 떼어 빈 원소도 쌓이지 않게
     return mapping
 
 
