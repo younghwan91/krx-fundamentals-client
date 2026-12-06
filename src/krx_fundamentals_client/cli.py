@@ -9,15 +9,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import re
 import sys
 import unicodedata
 from collections.abc import Callable, Sequence
 
+from krx_fundamentals_client.easy import is_ticker, same_name
 from krx_fundamentals_client.models.schemas import InvestmentRatio
 from krx_fundamentals_client.scrapers.naver import NaverScraper
 
-_TICKER = re.compile(r"^[0-9A-Z]{6}$")
 _BAR_WIDTH = 10
 # 기본 막대·구분선 글자와, 이를 못 쓰는 출력(Windows cp949 콘솔·리다이렉트)용 ASCII 대체
 _BLOCKS = ("█", "░", "─")
@@ -107,13 +106,17 @@ def sort_ratios(ratios: Sequence[InvestmentRatio], key: str) -> list[InvestmentR
 
 
 async def resolve(naver: NaverScraper, query: str) -> str | None:
-    """6자리 종목코드는 그대로, 아니면 종목명을 검색해 이름이 정확히 같은 것(없으면 첫 결과)."""
-    if _TICKER.match(query.upper()):
+    """6자리 종목코드는 그대로, 아니면 종목명을 검색해 이름이 정확히 같은 것(없으면 첫 결과).
+
+    표에 종목명이 함께 나오니 CLI 는 첫 결과로 너그럽게 고른다. 라이브러리의
+    :func:`~krx_fundamentals_client.easy.resolve_ticker` 는 애매하면 예외를 낸다.
+    """
+    if is_ticker(query):
         return query.upper()
     hits = await naver.search(query)
     if not hits:
         return None
-    exact = [code for code, name, _ in hits if name.replace(" ", "") == query.replace(" ", "")]
+    exact = [code for code, name, _ in hits if same_name(name, query)]
     return exact[0] if exact else hits[0][0]
 
 
