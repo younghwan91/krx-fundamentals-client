@@ -127,12 +127,12 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 - **Sync helpers and DataFrames:** `get_ratios`, `get_financials` and `get_dividends` take a stock name or code without `await`; `to_dataframe` turns results into a pandas DataFrame (with the `[pandas]` extra).
 - **Unified Pydantic models:** Import `Company`, `FinancialStatement`, `SharesOutstanding`, `InvestmentRatio`, `Dividend`, `Shareholder`, `Executive`, and `SectorOverview` directly from `krx_fundamentals_client` ([`models/schemas.py`](src/krx_fundamentals_client/models/schemas.py)).
 - **Screening and ranking:** `screen_stocks` and `rank_stocks` (`RankingMetric`) are pure functions that filter and sort a `list[InvestmentRatio]` in place.
-- **Lightweight, zero-server client:** Four dependencies (`httpx`, `beautifulsoup4`, `lxml`, `pydantic`); state and storage belong to the caller.
+- **Lightweight, zero-server client:** Two dependencies (`httpx`, `pydantic`); state and storage belong to the caller.
 
 ## Why it is built this way
 
 - **A library, not a server:** FastAPI, cache and scheduler were removed in favor of a client library, matching [kiwoom-client](https://github.com/younghwan91/kiwoom-client) and [krx-news-client](https://github.com/younghwan91/krx-news-client).
-- **Explicit failure semantics:** A spent DART daily quota raises `DartQuotaExceededError`, while a missing filing returns `None`. Pass an `on_status` callback to receive raw DART status codes (013, 010, 800, 900) without changing the return type.
+- **Explicit failure semantics:** A spent DART daily quota raises `DartQuotaExceededError`, while a missing filing returns `None`. Pass an `on_status` callback to receive raw DART status codes (013, 010, 800, 900) without changing the return type. Request failures arrive as `transport` or `invalid_json`, and when the quota runs out midway, results fetched so far stay on the exception's `partial`.
 - **Blocked paths documented openly:** A blocked KRX path raises `KrxBlockedError` instead of hiding behind an empty result; [docs/krx-blocked.md](docs/krx-blocked.md) traces it through the code.
 
 ## Caveats

@@ -13,6 +13,7 @@
 - 이름 있는 결과 튜플 `SearchHit`(`NaverScraper.search` 원소), `ConsensusSnapshot`(`fetch_consensus`), `EpsEstimate`(`fetch_estimate`): `hit.code`·`snap.target_price_mean`·`est.fwd_eps` 처럼 이름으로 읽습니다. 튜플이라 예전처럼 풀어 쓰거나 `(None, None, None)` 과 비교하는 코드도 그대로 동작합니다.
 
 ### 바뀐 동작
+- 쓰지 않던 필수 의존성 `beautifulsoup4`·`lxml` 을 뺐습니다. 이제 `httpx`·`pydantic` 둘만 설치됩니다 (#37).
 - `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403, OTP·다운로드 단계의 401/403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.
 
 ### 폐기 예고
@@ -22,6 +23,9 @@
 - `parse_float`·`parse_int` 가 `"nan"`·`"inf"` 를 숫자로 받지 않습니다(`parse_int("nan")` 이 `ValueError` 로 죽던 것) (#43).
 - 종목코드 판정은 숫자로 시작하는 6자리만 코드로 봅니다. `"SAMSNG"` 같은 영문 6자와 끝 개행이 붙은 코드는 이름 검색으로 갑니다 (#43).
 - CLI: 1억 미만 손실이 `-0억` 대신 `0억` 으로 찍힙니다 (#43).
+- DART: 점검 페이지 같은 JSON 아닌 응답이나 재시도 뒤의 요청 실패가 더는 "공시 없음"과 같은 `None` 으로 숨지 않습니다. `on_status` 로 `transport`·`invalid_json` 을 받고, 배치는 그 청크만 건너뜁니다. 발행주식수는 요청이 실패하면 다른 보고서 값으로 넘어가지 않습니다 (#35).
+- DART 일한도가 중간에 떨어져도 받은 결과를 버리지 않습니다. `DartQuotaExceededError.partial` 에 배치·연도별 결과가 남고, CLI `--financials` 는 받은 종목을 출력한 뒤 종료 코드 1 (#36).
+- 최대주주 목록에서 합계 행("계")을 뺍니다 (#38).
 - DART API 키가 로그에 남지 않습니다. 요청 실패 로그에 URL(쿼리의 `crtfc_key`)과 트레이스백 대신 `HTTP 500`·`ConnectError` 같은 요약만 적습니다.
 - DART `corp_code` 매핑: 다운로드가 실패해도 종목마다 다시 받지 않고 5분 뒤에 다시 시도합니다. 24시간이 지나면 실제로 갱신하고, 동시에 불려도 한 번만 받습니다.
 - 재시도: 408·429 를 뺀 4xx(401·403·404 등)는 다시 보내지 않고, 마지막 시도 뒤에 기다리지 않습니다(잘못된 코드 하나에 약 17초 걸리던 것). `max_retries` 가 1 미만이면 `ValueError`.

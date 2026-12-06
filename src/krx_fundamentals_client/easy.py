@@ -22,7 +22,7 @@ from krx_fundamentals_client.models.schemas import (
     InvestmentRatio,
     ReportType,
 )
-from krx_fundamentals_client.scrapers.dart import DartScraper
+from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError, DartScraper
 from krx_fundamentals_client.scrapers.naver import NaverScraper
 
 T = TypeVar("T")
@@ -268,7 +268,7 @@ async def _dart_by_year(
     Raises:
         DartKeyError: 키가 비었거나 틀렸을 때.
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
-        DartQuotaExceededError: DART 일한도를 다 썼을 때.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 해는 ``partial`` 에 담긴다.
     """
     if not api_key or not api_key.strip():
         await open_dart(api_key)  # 네트워크 전에 DartKeyError
@@ -278,11 +278,18 @@ async def _dart_by_year(
     finally:
         await naver.close()
     dart = await open_dart(api_key)
+    found: list[T] = []
     try:
-        found = [await fetch(dart, ticker, y) for y in years]
+        for y in years:
+            item = await fetch(dart, ticker, y)
+            if item is not None:
+                found.append(item)
+    except DartQuotaExceededError as e:
+        e.partial = found  # 한도 전에 받은 해는 버리지 않는다
+        raise
     finally:
         await dart.close()
-    return [x for x in found if x is not None]
+    return found
 
 
 def get_financials(
@@ -306,7 +313,7 @@ def get_financials(
     Raises:
         DartKeyError: 키가 비었거나 틀렸을 때.
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
-        DartQuotaExceededError: DART 일한도를 다 썼을 때.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 해는 ``e.partial``.
     """
     return _run(
         _dart_by_year(
@@ -330,7 +337,7 @@ def get_dividends(stock: str, years: int | Iterable[int], *, api_key: str) -> li
     Raises:
         DartKeyError: 키가 비었거나 틀렸을 때.
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
-        DartQuotaExceededError: DART 일한도를 다 썼을 때.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 해는 ``e.partial``.
     """
     return _run(
         _dart_by_year(stock, _as_years(years), api_key, lambda d, t, y: d.fetch_dividends(t, y))
