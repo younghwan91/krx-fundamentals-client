@@ -292,6 +292,27 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 - **누락 수치 처리:** 소스가 항목을 주지 않으면 값을 지어내지 않고 `None`으로 비워 둡니다.
 - **DART `corp_code` 캐시:** 첫 호출에서 전체 매핑을 내려받아 인스턴스에 24시간 캐시하므로 여러 종목을 조회할 때는 인스턴스를 재사용하세요.
 
+## 설정
+
+라이브러리는 환경변수를 읽지 않습니다. 키와 요청 속도는 코드에서 직접 넘기거나 바꿉니다.
+
+| 항목 | 기본값 | 설명 |
+|---|---|---|
+| `DartScraper(api_key=...)` | (필수) | [opendart.fss.or.kr](https://opendart.fss.or.kr)에서 무료로 받는 키입니다. `get_financials`·`get_dividends`는 `api_key=` 인자로 받습니다. |
+| `min_delay` / `max_delay` (초) | DART·네이버 `0.3` / `1.0`, KRX `1.0` / `3.0` | 요청마다 이 범위에서 무작위로 쉽니다. 인스턴스에서 바꿀 수 있습니다(예: `naver.min_delay = 0.1`). |
+| `timeout` (초) | DART·네이버 `15.0`, KRX `30.0` | 요청 하나의 제한 시간입니다. |
+| `max_retries` | `3` | HTTP 오류·연결 실패 시 시도 횟수입니다. 시도 사이에 약 2초, 4초를 기다립니다. |
+| `[pandas]` extra | 설치 안 함 | `to_dataframe`을 쓸 때만 필요합니다: `pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"` |
+
+CLI(`krx-fundamentals`) 옵션은 다음과 같습니다.
+
+| 옵션 | 설명 |
+|---|---|
+| `종목 ...` | 종목명이나 6자리 코드를 하나 이상 넣습니다. |
+| `--json` / `--csv` | 표 대신 JSON·CSV로 출력합니다. 둘은 같이 쓸 수 없습니다. |
+| `--sort per\|pbr\|dividend\|cap` | 열 순서를 정합니다. `per`·`pbr`은 낮은 순, `dividend`·`cap`은 높은 순입니다. |
+| `--financials N` | 투자지표 대신 DART 재무제표 최근 N개 사업연도(1~10)를 보여 줍니다. 환경변수 `DART_API_KEY`가 필요하고 `--sort`와는 같이 쓸 수 없습니다. |
+
 ## 문서
 
 | 문서 | 내용 |
@@ -301,6 +322,37 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 | [docs/architecture.md](docs/architecture.md) | 스크레이퍼 구조, 랭킹·스크리닝, DART 호출 순서 |
 | [docs/krx-blocked.md](docs/krx-blocked.md) | KRX 차단 코드 추적 |
 | [`examples/`](examples/) | Colab 노트북, 기본 사용·스크리닝·포트폴리오 예제 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 데이터 흐름, 호출 관계, 외부 API·환경변수 명세 |
+
+## 프로젝트 구조
+
+```text
+src/krx_fundamentals_client/
+├── __init__.py          # 공개 API
+├── easy.py              # get_ratios·get_financials·get_dividends, 종목명 해석
+├── cli.py               # krx-fundamentals 명령
+├── frame.py             # to_dataframe
+├── screening.py         # screen_stocks·rank_stocks
+├── models/schemas.py    # Pydantic 모델과 Market·ReportType·RankingMetric
+└── scrapers/
+    ├── base.py          # 공통 httpx 클라이언트, 요청 간격, 재시도
+    ├── dart.py          # DartScraper, DartQuotaExceededError
+    ├── naver.py         # NaverScraper, NaverConsensusScraper
+    └── krx.py           # KrxScraper, KrxBlockedError (현재 차단)
+tests/                   # pytest. 실제 네트워크 요청은 conftest.py가 막습니다
+examples/                # Colab 노트북과 예제 스크립트
+docs/                    # 가이드·비교·구조·KRX 차단 기록
+```
+
+## 개발 환경
+
+[uv](https://docs.astral.sh/uv/)로 개발 의존성을 설치하고 테스트와 린트를 돌립니다. 자세한 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
+
+```bash
+uv sync --extra dev
+uv run pytest -q
+uv run ruff check src tests
+```
 
 ## 같이 쓰면 좋은 것
 
