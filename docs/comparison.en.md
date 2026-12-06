@@ -17,7 +17,7 @@ Results may change if the sites change on their side.
 | Analyst consensus (target price, estimated EPS) | ✅ Naver | ❌ | ❌ | ❌ |
 | Price history (OHLCV) | ❌ | ❌ | ✅ (works without login) | ✅ |
 | Full stock list, market cap | ❌ (KRX path blocked) | Company list (corpCode.xml) only | KRX login required | ✅ `StockListing('KRX')` |
-| Return type | Pydantic models, `async` | dict | pandas DataFrame, sync | pandas DataFrame, sync |
+| Return type | Pydantic models, `async` plus sync helpers, `to_dataframe` (added 2026-12) | dict | pandas DataFrame, sync | pandas DataFrame, sync |
 | What you need | DART API key (free) | DART API key (free) | KRX account (`KRX_ID`, `KRX_PW`) | Nothing |
 
 In short, this library is for getting **disclosed numbers such as financial statements, dividends and shareholders, together with valuation ratios, in one schema**,
@@ -66,4 +66,4 @@ If you call it directly, you have to handle the following yourself. All of it wa
 - No price history or full stock list. The KRX bulk path (`KrxScraper`) is blocked by KRX and raises `KrxBlockedError` ([krx-blocked.md](krx-blocked.md), Korean).
 - Naver valuation data doesn't include accounting ratios such as ROE or debt ratio, so they are `None`. If you need them, compute them yourself from DART financial statements.
 - DART financial statements hold only the six key accounts and the year-over-year change.
-- It is `async` only. In synchronous code, wrap calls in `asyncio.run(...)`.
+- The scrapers are `async`. The sync helpers (`get_ratios`, `get_financials`, `get_dividends`) open a new connection per call, so for repeated queries over many stocks the scrapers are faster.

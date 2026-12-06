@@ -15,7 +15,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/github/license/younghwan91/krx-fundamentals-client)](LICENSE)
 
-[사용 가이드](docs/guide.md) · [다른 방법과 비교](docs/comparison.md) · [아키텍처](docs/architecture.md) · [예제](examples/) · [English](README.en.md)
+[Colab에서 열기](https://colab.research.google.com/github/younghwan91/krx-fundamentals-client/blob/main/examples/quickstart.ipynb) · [사용 가이드](docs/guide.md) · [다른 방법과 비교](docs/comparison.md) · [아키텍처](docs/architecture.md) · [예제](examples/) · [English](README.en.md)
 
 </div>
 
@@ -43,15 +43,14 @@ BPS                  92,903원        433,826원        443,872원        172,31
 출처: 네이버 증권 · 투자 판단의 근거가 아닌 참고용 수치입니다.
 ```
 
-<sub>2026-11-27 실제 출력입니다. <code>--sort per</code>(또는 <code>pbr</code>·<code>dividend</code>·<code>cap</code>)로 열 순서를 바꾸고, <code>--json</code>을 붙이면 같은 내용을 <code>InvestmentRatio</code> JSON으로 출력합니다. <a href="https://docs.astral.sh/uv/">uv</a>가 없다면 <code>pip install</code> 후 <code>krx-fundamentals 삼성전자</code>로 실행합니다.</sub>
+<sub>2026-11-27 실제 출력입니다. <code>--sort per</code>(또는 <code>pbr</code>·<code>dividend</code>·<code>cap</code>)로 열 순서를 바꾸고, <code>--csv</code>·<code>--json</code>으로 표 대신 CSV·JSON을 출력합니다. DART 키가 있으면 <code>--financials 5</code>로 최근 5개년 재무제표를 봅니다. <a href="https://docs.astral.sh/uv/">uv</a>가 없다면 <code>pip install</code> 후 <code>krx-fundamentals 삼성전자</code>로 실행합니다.</sub>
 
-코드에서는 3줄이면 됩니다.
+코드에서는 2줄이면 됩니다. `await` 없이 부르므로 Jupyter·Colab에서도 그대로 동작합니다.
 
 ```python
 # pip install git+https://github.com/younghwan91/krx-fundamentals-client
-import asyncio
-from krx_fundamentals_client import NaverScraper
-print(asyncio.run(NaverScraper().fetch_stock_info("005930")))
+from krx_fundamentals_client import get_ratios
+print(get_ratios(["삼성전자", "000660"]))
 ```
 
 <picture>
@@ -63,13 +62,51 @@ print(asyncio.run(NaverScraper().fetch_stock_info("005930")))
 
 ## 빠른 시작
 
-PyPI에는 아직 올라와 있지 않아 git에서 바로 설치합니다.
+PyPI에는 아직 올라와 있지 않아 git에서 바로 설치합니다. 결과를 pandas DataFrame으로 보려면 `[pandas]`를 붙입니다.
 
 ```bash
-pip install git+https://github.com/younghwan91/krx-fundamentals-client
+pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"
 ```
 
-[opendart.fss.or.kr](https://opendart.fss.or.kr)에서 무료 DART API 키를 발급받아 삼성전자(`005930`) 8개년 재무제표를 조회합니다.
+투자지표(네이버)는 키가 필요 없고, 재무제표·배당(DART)은 [opendart.fss.or.kr](https://opendart.fss.or.kr)에서 무료로 받는 API 키가 필요합니다. 쓰는 곳에 따라 세 갈래로 시작합니다.
+
+### 터미널에서
+
+```bash
+krx-fundamentals 삼성전자 SK하이닉스 --csv > ratios.csv   # 엑셀로 열 CSV
+export DART_API_KEY=...                                 # DART 키
+krx-fundamentals 삼성전자 셀트리온 --financials 3
+```
+
+```text
+삼성전자 (005930)
+연도         매출액      영업이익        순이익  부채비율
+─────────────────────────────────────────────────────────
+2023  258조 9,355억   6조 5,670억  15조 4,871억    25.36%
+2024  300조 8,709억  32조 7,260억  34조 4,514억    27.93%
+2025  333조 6,059억  43조 6,011억  45조 2,068억    29.94%
+...
+```
+
+### 노트북·스크립트에서
+
+[![Colab에서 열기](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/younghwan91/krx-fundamentals-client/blob/main/examples/quickstart.ipynb)
+
+`await` 없이 부르는 함수가 있습니다. Jupyter·Colab처럼 이벤트 루프가 이미 도는 곳에서도 그대로 동작합니다.
+
+```python
+from krx_fundamentals_client import get_financials, get_ratios, to_dataframe
+
+ratios = to_dataframe(get_ratios(["삼성전자", "현대차", "KB금융"]))       # 키 불필요
+fs = to_dataframe(get_financials("삼성전자", range(2021, 2026), api_key="..."))  # 공시 없는 해는 빠짐
+print(ratios[["name", "price", "per", "pbr", "dividend_yield"]])
+```
+
+종목명이 여러 종목에 걸리면(예: `"삼성"`) 아무거나 고르지 않고 후보와 함께 `StockNotFoundError`를 냅니다. 배당 이력은 `get_dividends`입니다. [Colab 노트북](examples/quickstart.ipynb)에 실행 결과가 저장돼 있습니다.
+
+### async 앱에서
+
+스크레이퍼를 직접 쓰면 연결을 재사용하고 배치 조회(`fetch_financials_batch`, 최대 100종목/호출)를 쓸 수 있습니다. 삼성전자(`005930`) 8개년 재무제표를 조회합니다.
 
 ```python
 import asyncio
@@ -102,11 +139,12 @@ asyncio.run(main())
 
 - **단일 Pydantic 모델:** `Company`, `FinancialStatement`, `SharesOutstanding`, `InvestmentRatio`, `Dividend`, `Shareholder`, `Executive`, `SectorOverview`를 `krx_fundamentals_client`에서 바로 import합니다([`models/schemas.py`](src/krx_fundamentals_client/models/schemas.py)).
 - **스크리닝·랭킹:** `screen_stocks`와 `rank_stocks`(`RankingMetric`)는 `list[InvestmentRatio]`를 받아 그 자리에서 거르고 정렬하는 순수 함수입니다.
+- **동기 헬퍼와 DataFrame:** `get_ratios`·`get_financials`·`get_dividends`는 `await` 없이 종목명이나 코드로 받고, `to_dataframe`은 결과를 pandas DataFrame으로 바꿉니다(`[pandas]` 설치 시).
 - **서버 없는 경량 클라이언트:** 의존성은 `httpx`, `beautifulsoup4`, `lxml`, `pydantic` 넷뿐이며 상태와 저장은 호출자가 맡습니다.
 
 ## 사용 예
 
-아래 코드는 모두 2026-11-26에 실제로 실행했고, 출력도 그때 받은 값입니다. DART 예제는 환경변수 `DART_API_KEY`에 키를 넣고 실행합니다.
+아래 코드는 모두 실제로 실행했고, 출력도 그때 받은 값입니다(2026-11-26, 스크리닝 예제는 2026-12-06). DART 예제는 환경변수 `DART_API_KEY`에 키를 넣고 실행합니다.
 
 <details open>
 <summary><b>여러 종목 재무제표를 한 번에 받아 부채비율 계산하기</b> (DART <code>fnlttMultiAcnt</code>, 최대 100종목/호출)</summary>
@@ -143,28 +181,20 @@ asyncio.run(main())
 `screen_stocks`의 `market`에는 `Market` enum 또는 대소문자 구분 없는 문자열(예: `"KOSPI"`)을 사용할 수 있으며, 지원하지 않는 값은 `ValueError`를 일으키고 시장 필터를 지정하면 시장 정보가 없는 종목은 제외됩니다.
 
 ```python
-import asyncio
-from krx_fundamentals_client import NaverScraper, RankingMetric, rank_stocks, screen_stocks
+from krx_fundamentals_client import RankingMetric, get_ratios, rank_stocks, screen_stocks
 
-async def main():
-    naver = NaverScraper()
-    try:
-        ratios = await naver.fetch_batch(["005930", "000660", "035420", "005380", "105560", "055550"])
-    finally:
-        await naver.close()
-    cheap = screen_stocks(ratios, pbr_max=1.0, dividend_yield_min=3.0)
-    print("PBR 1 이하·배당수익률 3% 이상:", [r.name for r in cheap])
-    for r in rank_stocks(ratios, RankingMetric.PER, ascending=True)[:3]:
-        print(r.name, r.per)
-
-asyncio.run(main())
+ratios = get_ratios(["005930", "000660", "035420", "005380", "105560", "055550"])
+cheap = screen_stocks(ratios, pbr_max=1.0, dividend_yield_min=3.0)
+print("PBR 1 이하·배당수익률 3% 이상:", [r.name for r in cheap])
+for r in rank_stocks(ratios, RankingMetric.PER, ascending=True)[:3]:
+    print(r.name, r.per)
 ```
 
 ```text
-PBR 1 이하·배당수익률 3% 이상: ['현대차', '신한지주']
-SK하이닉스 3.88
-삼성전자 5.25
-신한지주 7.64
+PBR 1 이하·배당수익률 3% 이상: ['현대차', 'KB금융', '신한지주']
+SK하이닉스 4.85
+삼성전자 6.0
+신한지주 7.56
 ```
 
 </details>
@@ -270,7 +300,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 | [docs/comparison.md](docs/comparison.md) | OpenDART 직접 호출·pykrx·FinanceDataReader와 비교 (2026-11 실측) |
 | [docs/architecture.md](docs/architecture.md) | 스크레이퍼 구조, 랭킹·스크리닝, DART 호출 순서 |
 | [docs/krx-blocked.md](docs/krx-blocked.md) | KRX 차단 코드 추적 |
-| [`examples/`](examples/) | 기본 사용·스크리닝·포트폴리오 예제 |
+| [`examples/`](examples/) | Colab 노트북, 기본 사용·스크리닝·포트폴리오 예제 |
 
 ## 같이 쓰면 좋은 것
 

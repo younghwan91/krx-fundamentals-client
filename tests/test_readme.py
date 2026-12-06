@@ -41,3 +41,32 @@ def test_pypi_readme_has_no_relative_links() -> None:
     refs = re.findall(r'(?:src|srcset|href)="([^"]+)"|\]\(([^)]+)\)', text)
     relative = [a or b for a, b in refs if not re.match(r"https?://|#", a or b)]
     assert relative == []
+
+
+NOTEBOOK = ROOT / "examples" / "quickstart.ipynb"
+
+
+def _notebook_code() -> list[tuple[str, str]]:
+    import json
+
+    nb = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+    cells = [c for c in nb["cells"] if c["cell_type"] == "code"]
+    # IPython 매직(%pip)은 파이썬 문법이 아니라 빼고 본다
+    return [
+        (f"quickstart#{i}", "\n".join(
+            line for line in "".join(c["source"]).splitlines() if not line.startswith("%")
+        ))
+        for i, c in enumerate(cells)
+    ]
+
+
+@pytest.mark.parametrize(("where", "code"), _notebook_code(), ids=[w for w, _ in _notebook_code()])
+def test_notebook_cell_compiles_and_imports_exist(where: str, code: str) -> None:
+    test_readme_block_compiles_and_imports_exist(where, code)
+
+
+def test_notebook_has_no_local_traces() -> None:
+    """저장된 출력에 로컬 경로·커널 이름이 섞이지 않았는지 (Colab 에서 여는 공개 파일)."""
+    text = NOTEBOOK.read_text(encoding="utf-8")
+    assert "/home/" not in text and "C:\\\\Users" not in text
+    assert '"name": "python3"' in text  # Colab 기본 커널
