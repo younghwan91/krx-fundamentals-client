@@ -3,6 +3,8 @@
 ## 다음 버전
 
 ### 추가
+- `NaverScraper.fetch_batch(tickers, concurrency=...)`: 여러 종목을 함께 진행합니다. 배치가 보내는 요청의 시작 간격은 `min_delay` 이상으로 유지돼 겹치는 것은 응답 대기뿐이고, 결과는 입력 순서를 따릅니다. 기본 1은 지금처럼 순차입니다. 호출자가 한 인스턴스를 직접 `gather` 로 나눠 쓰는 경우는 지금처럼 요청마다 따로 쉽니다 (#42).
+- 429·503 응답에 초 단위 `Retry-After` 가 오면 고정 백오프 대신 그 시간(최대 60초)을 기다렸다 다시 보냅니다. `fetch_batch` 안이면 같은 배치의 다른 요청도 그만큼 미룹니다 (#42).
 - 모든 스크레이퍼를 `async with DartScraper(api_key=...) as dart:` 처럼 쓸 수 있습니다. 블록을 나가면(예외가 나도) 연결을 닫습니다 (#44).
 - `get_financials` 가 여러 종목을 받습니다(`get_financials(["삼성전자", "000660"], 2023, api_key=...)`). 종목 목록(corpCode)은 한 번만 받고 연도마다 배치 호출 한 번으로 받습니다. CLI `--financials` 도 같은 경로라 3종목×5년이 DART 호출 15회에서 5회로 줄었습니다 (#40).
 - 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`.

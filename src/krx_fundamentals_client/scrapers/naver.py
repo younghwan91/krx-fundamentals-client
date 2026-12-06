@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import warnings
@@ -280,35 +281,48 @@ class NaverScraper(BaseScraper):
         ]
 
     async def fetch_batch(
-        self, tickers: list[str]
+        self, tickers: list[str], concurrency: int = 1
     ) -> list[InvestmentRatio]:
-        """여러 종목의 투자지표를 순차적으로 수집한다(rate-limit 준수).
+        """여러 종목의 투자지표를 모은다. 기본은 한 종목씩 순서대로.
 
-        100종목마다 진행 상황을 로그로 남긴다.
+        ``concurrency`` 를 올리면 그만큼의 종목을 함께 진행한다. 이 배치가 보내는 요청의
+        시작 간격은 ``min_delay`` 이상으로 유지되므로 겹치는 것은 응답 대기뿐이고, 초당
+        요청 수가 ``1 / min_delay`` 를 넘지 않는다. 100종목마다 진행 상황을 로그로 남긴다.
 
         Args:
             tickers: 종목코드 목록.
+            concurrency: 동시에 진행할 종목 수. 1 이상.
 
         Returns:
-            수집에 성공한 종목의 ``InvestmentRatio`` 목록. 실패한 종목은 빠진다.
+            수집에 성공한 종목의 ``InvestmentRatio`` 목록. 입력 순서를 따르고, 실패한
+            종목은 빠진다.
+
+        Raises:
+            ValueError: ``concurrency`` 가 1 미만일 때.
         """
-        results: list[InvestmentRatio] = []
+        if concurrency < 1:
+            raise ValueError(f"concurrency must be >= 1, got {concurrency}")
         total = len(tickers)
+        gate = asyncio.Semaphore(concurrency)
+        done = 0
+        collected = 0
 
-        for idx, ticker in enumerate(tickers, 1):
-            ratio = await self.fetch_stock_info(ticker)
-            if ratio is not None:
-                results.append(ratio)
-
-            if idx % 100 == 0:
+        async def one(ticker: str) -> InvestmentRatio | None:
+            nonlocal done, collected
+            async with gate:
+                ratio = await self.fetch_stock_info(ticker)
+            done += 1
+            collected += ratio is not None
+            if done % 100 == 0:
                 logger.info(
                     "[%s] Progress: %d / %d tickers fetched (%d collected)",
-                    self.source,
-                    idx,
-                    total,
-                    len(results),
+                    self.source, done, total, collected,
                 )
+            return ratio
 
+        with self._paced():  # gather 가 띄우는 태스크는 이 줄을 물려받는다
+            fetched = await asyncio.gather(*(one(t) for t in tickers))
+        results = [r for r in fetched if r is not None]
         logger.info(
             "[%s] Batch complete: %d / %d tickers collected",
             self.source,
