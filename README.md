@@ -324,6 +324,7 @@ CLI(`krx-fundamentals`) 옵션은 다음과 같습니다.
 | [docs/krx-blocked.md](docs/krx-blocked.md) | KRX 차단 코드 추적 |
 | [`examples/`](examples/) | Colab 노트북, 기본 사용·스크리닝·포트폴리오 예제 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 데이터 흐름, 호출 관계, 외부 API·환경변수 명세 |
+| [ROADMAP.md](ROADMAP.md) | 남은 개선과 확장 방향, 우선순위별 이슈 |
 
 ## 프로젝트 구조
 
