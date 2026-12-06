@@ -11,6 +11,7 @@ Pydantic 모델로 돌려준다. 상태·저장은 호출자 몫이다.
 열고 닫는다. async 앱이나 대량 수집은 ``NaverScraper``·``DartScraper`` 를 직접 쓴다.
 """
 
+from krx_fundamentals_client.config import HttpConfig
 from krx_fundamentals_client.easy import (
     DartKeyError,
     StockNotFoundError,
@@ -21,13 +22,16 @@ from krx_fundamentals_client.easy import (
 from krx_fundamentals_client.frame import to_dataframe
 from krx_fundamentals_client.models.schemas import (
     Company,
+    ConsensusSnapshot,
     Dividend,
+    EpsEstimate,
     Executive,
     FinancialStatement,
     InvestmentRatio,
     Market,
     RankingMetric,
     ReportType,
+    SearchHit,
     SectorOverview,
     Shareholder,
     SharesOutstanding,
@@ -41,12 +45,15 @@ from krx_fundamentals_client.screening import rank_stocks, screen_stocks
 __all__ = [
     "BaseScraper",
     "Company",
+    "ConsensusSnapshot",
     "DartKeyError",
     "DartQuotaExceededError",
     "DartScraper",
     "Dividend",
+    "EpsEstimate",
     "Executive",
     "FinancialStatement",
+    "HttpConfig",
     "InvestmentRatio",
     "KrxBlockedError",
     "KrxScraper",
@@ -55,6 +62,7 @@ __all__ = [
     "NaverScraper",
     "RankingMetric",
     "ReportType",
+    "SearchHit",
     "SectorOverview",
     "Shareholder",
     "SharesOutstanding",

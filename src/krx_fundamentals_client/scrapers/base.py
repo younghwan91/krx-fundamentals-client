@@ -16,6 +16,8 @@ from typing import Any, overload
 
 import httpx
 
+from krx_fundamentals_client.config import DEFAULT_HTTP, HttpConfig
+
 logger = logging.getLogger(__name__)
 
 
@@ -111,6 +113,10 @@ class BaseScraper(ABC):
     클라이언트를 지연 생성해 재사용하고, 요청마다 무작위 지연을 둔 뒤
     일시 오류는 지수 백오프로 다시 보낸다.
 
+    속도·재시도 기본값은 클래스 속성이고, 그 값은 :mod:`krx_fundamentals_client.config`
+    의 상수(``DEFAULT_HTTP`` 등)에서 온다. 인스턴스마다 바꾸려면 생성자에
+    ``http=HttpConfig(...)`` 를 넘기거나 인스턴스 속성을 직접 바꾼다.
+
     Attributes:
         source: 로그 접두어로 쓰는 소스 이름. 하위 클래스가 정한다.
         base_url: API 기본 URL.
@@ -122,14 +128,44 @@ class BaseScraper(ABC):
 
     source: str
     base_url: str = ""
-    min_delay: float = 0.5
-    max_delay: float = 2.0
-    timeout: float = 15.0
-    max_retries: int = 3
+    min_delay: float = DEFAULT_HTTP.min_delay
+    max_delay: float = DEFAULT_HTTP.max_delay
+    timeout: float = DEFAULT_HTTP.timeout
+    max_retries: int = DEFAULT_HTTP.max_retries
 
-    def __init__(self) -> None:
-        """클라이언트 없이 초기화한다. 클라이언트는 첫 요청 때 만든다."""
+    def __init__(self, *, http: HttpConfig | None = None) -> None:
+        """클라이언트 없이 초기화한다. 클라이언트는 첫 요청 때 만든다.
+
+        Args:
+            http: 이 인스턴스에만 쓸 속도·타임아웃·재시도 설정. 주면 ``min_delay``·
+                ``max_delay``·``timeout``·``max_retries`` 를 인스턴스 속성으로 덮어쓴다.
+                None 이면 클래스 기본값을 그대로 쓴다.
+        """
         self._client: httpx.AsyncClient | None = None
+        if http is not None:
+            self.min_delay = http.min_delay
+            self.max_delay = http.max_delay
+            self.timeout = http.timeout
+            self.max_retries = http.max_retries
+
+    @property
+    def http_config(self) -> HttpConfig:
+        """지금 이 인스턴스에 적용되는 속도·타임아웃·재시도 설정.
+
+        인스턴스 속성을 직접 바꿨다면 바뀐 값이 들어간다. 읽기 전용이다.
+
+        Returns:
+            현재 ``min_delay``·``max_delay``·``timeout``·``max_retries`` 로 만든 ``HttpConfig``.
+
+        Raises:
+            ValueError: 인스턴스 속성을 범위 밖 값(예: ``max_retries = 0``)으로 바꿨을 때.
+        """
+        return HttpConfig(
+            self.min_delay,
+            self.max_delay,
+            timeout=self.timeout,
+            max_retries=self.max_retries,
+        )
 
     async def get_client(self) -> httpx.AsyncClient:
         """공유 httpx 클라이언트를 돌려준다. 없거나 닫혔으면 새로 만든다.

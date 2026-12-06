@@ -152,6 +152,7 @@ The library reads no environment variables. Pass the key and tune request pacing
 | Setting | Default | What it does |
 |---|---|---|
 | `DartScraper(api_key=...)` | (required) | Free key from [opendart.fss.or.kr](https://opendart.fss.or.kr). `get_financials` and `get_dividends` take it as `api_key=`. |
+| `http=HttpConfig(...)` | per-source defaults | Sets the four values below at once, e.g. `DartScraper(api_key=..., http=HttpConfig(0.5, 1.5, timeout=20.0))`. Applies to that instance only; out-of-range values raise `ValueError` when you build the config. `scraper.http_config` shows the values in effect. |
 | `min_delay` / `max_delay` (seconds) | DART, Naver `0.3` / `1.0`; KRX `1.0` / `3.0` | Each request waits a random time in this range. Change it on the instance, e.g. `naver.min_delay = 0.1`. |
 | `timeout` (seconds) | DART, Naver `15.0`; KRX `30.0` | Time limit for one request. |
 | `max_retries` | `3` | Attempts on a 5xx, 408 or 429 response or a connection failure, about 2 s and then 4 s apart. Other 4xx responses are not retried. |

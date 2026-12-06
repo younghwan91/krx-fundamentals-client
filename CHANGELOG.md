@@ -8,6 +8,8 @@
 - `to_dataframe`: 모델(또는 리스트)을 pandas DataFrame 으로 바꿉니다. 선택 설치 `pip install "krx-fundamentals-client[pandas]"`.
 - [Colab 노트북](examples/quickstart.ipynb)과 README 빠른 시작을 터미널·노트북·async 앱 세 갈래로 나눴습니다.
 - CLI `--csv`(표 대신 CSV)와 `--financials N`(DART 재무제표 최근 N개 사업연도의 매출·영업이익·순이익·부채비율, 환경변수 `DART_API_KEY` 필요). 애매한 종목명은 아무거나 고르지 않고 후보를 보여 줍니다.
+- `HttpConfig`: 스크레이퍼마다 요청 지연·타임아웃·재시도를 한 번에 넘깁니다(`DartScraper(api_key=..., http=HttpConfig(0.5, 1.5))`, `NaverScraper(http=...)`). 범위를 벗어난 값은 만들 때 `ValueError`, 지금 적용값은 `scraper.http_config`. 기본값은 바뀌지 않았고 `naver.min_delay = 0.1` 처럼 속성을 직접 바꾸는 방법도 그대로입니다. 소스별 기본값·URL·DART 캐시 주기는 `krx_fundamentals_client.config` 한곳에 모았습니다.
+- 이름 있는 결과 튜플 `SearchHit`(`NaverScraper.search` 원소), `ConsensusSnapshot`(`fetch_consensus`), `EpsEstimate`(`fetch_estimate`): `hit.code`·`snap.target_price_mean`·`est.fwd_eps` 처럼 이름으로 읽습니다. 튜플이라 예전처럼 풀어 쓰거나 `(None, None, None)` 과 비교하는 코드도 그대로 동작합니다.
 
 ### 바뀐 동작
 - `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403, OTP·다운로드 단계의 401/403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.

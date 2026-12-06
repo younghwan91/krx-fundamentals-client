@@ -10,7 +10,14 @@ import re
 import warnings
 from typing import Any
 
-from krx_fundamentals_client.models.schemas import InvestmentRatio, Market
+from krx_fundamentals_client.config import NAVER_BASE_URL, NAVER_HTTP, NAVER_SEARCH_URL
+from krx_fundamentals_client.models.schemas import (
+    ConsensusSnapshot,
+    EpsEstimate,
+    InvestmentRatio,
+    Market,
+    SearchHit,
+)
 from krx_fundamentals_client.scrapers.base import BaseScraper
 from krx_fundamentals_client.scrapers.base import parse_float as _parse_float
 from krx_fundamentals_client.scrapers.base import parse_int as _parse_int
@@ -39,28 +46,25 @@ def _detect_market(market_name: str | None) -> Market | None:
     return None
 
 
-def parse_consensus(
-    payload: dict[str, Any],
-) -> tuple[float | None, float | None, str | None]:
+def parse_consensus(payload: dict[str, Any]) -> ConsensusSnapshot:
     """``.../integration`` 응답에서 목표주가·투자의견 컨센서스를 뽑는다.
 
     Args:
         payload: ``/stock/{ticker}/integration`` 응답 JSON.
 
     Returns:
-        ``(목표주가 평균, 투자의견 평균, 기준일)``. ``consensusInfo`` 가 없거나
-        커버리지가 없는 종목은 전부 None. 값 하나만 없으면 그 자리만 None.
+        ``ConsensusSnapshot(목표주가 평균, 투자의견 평균, 기준일)``. 튜플처럼 풀어 쓸 수
+        있다. ``consensusInfo`` 가 없거나 커버리지가 없는 종목은 전부 None. 값 하나만
+        없으면 그 자리만 None.
     """
     info = payload.get("consensusInfo") or {}
     target_mean = _parse_float(info.get("priceTargetMean"))
     recomm_mean = _parse_float(info.get("recommMean"))
     base_date = info.get("createDate") or None
-    return target_mean, recomm_mean, base_date
+    return ConsensusSnapshot(target_mean, recomm_mean, base_date)
 
 
-def parse_estimate(
-    payload: dict[str, Any],
-) -> tuple[float | None, float | None, int | None]:
+def parse_estimate(payload: dict[str, Any]) -> EpsEstimate:
     """``.../finance/annual`` 응답에서 추정 EPS(fwd)와 최근 실적 EPS(prev)를 뽑는다.
 
     ``trTitleList``(각 항목 ``{"isConsensus", "title", "key"}``, ``key``는
@@ -73,9 +77,9 @@ def parse_estimate(
         payload: ``/stock/{ticker}/finance/annual`` 응답 JSON.
 
     Returns:
-        ``(fwd_eps, prev_eps, 추정연도)``. 추정 컬럼이 없거나 ``key`` 의 연도를
-        못 읽으면 ``(None, None, None)``, EPS 행이 없으면 ``(None, None, 추정연도)``.
-        EPS 값 하나만 없으면 그 자리만 None.
+        ``EpsEstimate(fwd_eps, prev_eps, 추정연도)``. 튜플처럼 풀어 쓸 수 있다. 추정
+        컬럼이 없거나 ``key`` 의 연도를 못 읽으면 ``(None, None, None)``, EPS 행이
+        없으면 ``(None, None, 추정연도)``. EPS 값 하나만 없으면 그 자리만 None.
     """
     info = payload.get("financeInfo") or {}
     tr_titles: list[dict[str, Any]] = info.get("trTitleList") or []
@@ -87,12 +91,12 @@ def parse_estimate(
             break
 
     if est_key is None:
-        return None, None, None
+        return EpsEstimate(None, None, None)
 
     try:
         est_year = int(str(est_key)[:4])
     except (ValueError, TypeError):
-        return None, None, None
+        return EpsEstimate(None, None, None)
 
     prev_key = f"{est_year - 1}{str(est_key)[4:]}"
 
@@ -102,9 +106,9 @@ def parse_estimate(
         columns: dict[str, Any] = row.get("columns") or {}
         fwd_eps = _parse_float((columns.get(est_key) or {}).get("value"))
         prev_eps = _parse_float((columns.get(prev_key) or {}).get("value"))
-        return fwd_eps, prev_eps, est_year
+        return EpsEstimate(fwd_eps, prev_eps, est_year)
 
-    return None, None, est_year
+    return EpsEstimate(None, None, est_year)
 
 
 _LEADING_NUMBER = re.compile(r"^[-+]?\d[\d,]*(?:\.\d+)?|^[-+]?\.\d+")
@@ -198,15 +202,17 @@ class NaverScraper(BaseScraper):
 
     Attributes:
         source: 로그 접두어 ``"naver"``.
-        base_url: 네이버 증권 모바일 API 기본 URL.
-        min_delay: 요청 전 무작위 지연의 하한(0.3초).
-        max_delay: 요청 전 무작위 지연의 상한(1.0초).
+        base_url: 네이버 증권 모바일 API 기본 URL(``config.NAVER_BASE_URL``).
+        min_delay: 요청 전 무작위 지연의 하한(0.3초, ``config.NAVER_HTTP``).
+        max_delay: 요청 전 무작위 지연의 상한(1.0초, ``config.NAVER_HTTP``).
     """
 
     source = "naver"
-    base_url = "https://m.stock.naver.com/api"
-    min_delay = 0.3
-    max_delay = 1.0
+    base_url = NAVER_BASE_URL
+    min_delay = NAVER_HTTP.min_delay
+    max_delay = NAVER_HTTP.max_delay
+    timeout = NAVER_HTTP.timeout
+    max_retries = NAVER_HTTP.max_retries
 
     async def fetch_stock_info(self, ticker: str) -> InvestmentRatio | None:
         """단일 종목의 투자지표를 모바일 JSON API 두 번으로 모은다.
@@ -249,7 +255,7 @@ class NaverScraper(BaseScraper):
             )
             return None
 
-    async def search(self, query: str) -> list[tuple[str, str, Market | None]]:
+    async def search(self, query: str) -> list[SearchHit]:
         """종목명(또는 일부)으로 국내 종목을 찾는다.
 
         네이버 증권 자동완성(``ac.stock.naver.com``)을 쓴다. 해외 종목은 뺀다.
@@ -258,19 +264,17 @@ class NaverScraper(BaseScraper):
             query: 찾을 종목명 또는 그 일부.
 
         Returns:
-            ``(종목코드, 종목명, 시장)`` 목록. 시장을 모르면 None. 요청이 실패하면
-            빈 리스트.
+            ``SearchHit(종목코드, 종목명, 시장)`` 목록. 각 항목은 튜플처럼 풀어 쓸 수
+            있다. 시장을 모르면 None. 요청이 실패하면 빈 리스트.
         """
         try:
-            resp = await self.fetch(
-                "https://ac.stock.naver.com/ac", params={"q": query, "target": "stock"}
-            )
+            resp = await self.fetch(NAVER_SEARCH_URL, params={"q": query, "target": "stock"})
             items = resp.json().get("items") or []
         except Exception:
             logger.warning("[%s] Failed to search %r", self.source, query)
             return []
         return [
-            (it["code"], it.get("name") or "", _detect_market(it.get("typeCode")))
+            SearchHit(it["code"], it.get("name") or "", _detect_market(it.get("typeCode")))
             for it in items
             if it.get("code") and it.get("nationCode", "KOR") == "KOR"
         ]
@@ -353,27 +357,27 @@ class NaverConsensusScraper(BaseScraper):
 
     Attributes:
         source: 로그 접두어 ``"naver_consensus"``.
-        base_url: 네이버 증권 모바일 API 기본 URL.
-        min_delay: 요청 전 무작위 지연의 하한(0.3초).
-        max_delay: 요청 전 무작위 지연의 상한(1.0초).
+        base_url: 네이버 증권 모바일 API 기본 URL(``config.NAVER_BASE_URL``).
+        min_delay: 요청 전 무작위 지연의 하한(0.3초, ``config.NAVER_HTTP``).
+        max_delay: 요청 전 무작위 지연의 상한(1.0초, ``config.NAVER_HTTP``).
     """
 
     source = "naver_consensus"
-    base_url = "https://m.stock.naver.com/api"
-    min_delay = 0.3
-    max_delay = 1.0
+    base_url = NAVER_BASE_URL
+    min_delay = NAVER_HTTP.min_delay
+    max_delay = NAVER_HTTP.max_delay
+    timeout = NAVER_HTTP.timeout
+    max_retries = NAVER_HTTP.max_retries
 
-    async def fetch_consensus(
-        self, ticker: str
-    ) -> tuple[float | None, float | None, str | None]:
+    async def fetch_consensus(self, ticker: str) -> ConsensusSnapshot:
         """목표주가 평균·투자의견 평균·컨센서스 기준일을 가져온다.
 
         Args:
             ticker: 6자리 종목코드.
 
         Returns:
-            ``(목표주가 평균, 투자의견 평균, 기준일)``. 커버리지가 없거나 요청이
-            실패하면 ``(None, None, None)``.
+            ``ConsensusSnapshot(목표주가 평균, 투자의견 평균, 기준일)``. 튜플처럼 풀어 쓸 수
+            있다. 커버리지가 없거나 요청이 실패하면 ``(None, None, None)``.
         """
         url = f"{self.base_url}/stock/{ticker}/integration"
         try:
@@ -384,19 +388,18 @@ class NaverConsensusScraper(BaseScraper):
                 "[%s] Failed to fetch consensus for %s", self.source, ticker,
                 exc_info=True,
             )
-            return None, None, None
+            return ConsensusSnapshot(None, None, None)
 
-    async def fetch_estimate(
-        self, ticker: str
-    ) -> tuple[float | None, float | None, int | None]:
+    async def fetch_estimate(self, ticker: str) -> EpsEstimate:
         """추정 EPS(fwd)·최근 실적 EPS(prev)·추정연도를 가져온다.
 
         Args:
             ticker: 6자리 종목코드.
 
         Returns:
-            ``(fwd_eps, prev_eps, 추정연도)``. 추정 컨센서스가 없거나 요청이
-            실패하면 ``(None, None, None)``. EPS 행만 없으면 ``(None, None, 추정연도)``.
+            ``EpsEstimate(fwd_eps, prev_eps, 추정연도)``. 튜플처럼 풀어 쓸 수 있다.
+            추정 컨센서스가 없거나 요청이 실패하면 ``(None, None, None)``. EPS 행만
+            없으면 ``(None, None, 추정연도)``.
         """
         url = f"{self.base_url}/stock/{ticker}/finance/annual"
         try:
@@ -407,7 +410,7 @@ class NaverConsensusScraper(BaseScraper):
                 "[%s] Failed to fetch estimate for %s", self.source, ticker,
                 exc_info=True,
             )
-            return None, None, None
+            return EpsEstimate(None, None, None)
 
     async def scrape(self) -> dict[str, Any]:
         """단독 호출 시 빈 결과를 반환한다.

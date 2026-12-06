@@ -12,10 +12,17 @@ import io
 import logging
 import warnings
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
+from krx_fundamentals_client.config import (
+    KRX_BASE_URL,
+    KRX_DOWNLOAD_URL,
+    KRX_HTTP,
+    KRX_OTP_URL,
+    KRX_REFERER,
+)
 from krx_fundamentals_client.models.schemas import (
     InvestmentRatio,
     Market,
@@ -27,9 +34,10 @@ from krx_fundamentals_client.scrapers.base import parse_int as _parse_int
 
 logger = logging.getLogger(__name__)
 
-OTP_URL = "http://data.krx.co.kr/comm/fileDn/GenerateOTP/generate.cmd"
-DOWNLOAD_URL = "http://data.krx.co.kr/comm/fileDn/download_csv/download.cmd"
-REFERER = "http://data.krx.co.kr/contents/MDC/MDI/mdiLoader"
+# 값의 출처는 config 다. 이 이름들은 예전 import 경로를 위해 남긴 별칭이다.
+OTP_URL = KRX_OTP_URL
+DOWNLOAD_URL = KRX_DOWNLOAD_URL
+REFERER = KRX_REFERER
 _BLOCKED_HINT = (
     "KRX 정보데이터시스템이 자동 수집을 막아 데이터를 주지 않습니다({why}). "
     "종목별 PER·PBR·시가총액은 NaverScraper 를 쓰세요. "
@@ -88,20 +96,32 @@ def _decode_csv(content: bytes) -> str:
     return content.decode("utf-8", errors="replace")
 
 
-def _parse_csv_rows(text: str) -> tuple[list[str], list[list[str]]]:
+class _CsvTable(NamedTuple):
+    """헤더와 데이터 행으로 나눈 CSV. 튜플처럼 ``headers, rows = table`` 로 풀어 쓴다.
+
+    Attributes:
+        headers: 첫 행(컬럼 이름).
+        rows: 나머지 데이터 행.
+    """
+
+    headers: list[str]
+    rows: list[list[str]]
+
+
+def _parse_csv_rows(text: str) -> _CsvTable:
     """CSV 문자열을 헤더와 데이터 행으로 나눈다.
 
     Args:
         text: CSV 문자열.
 
     Returns:
-        ``(headers, rows)``. 헤더 외에 데이터 행이 없으면 ``([], [])``.
+        ``_CsvTable(headers, rows)``. 헤더 외에 데이터 행이 없으면 ``([], [])``.
     """
     reader = csv.reader(io.StringIO(text.strip()))
     rows = list(reader)
     if len(rows) < 2:
-        return [], []
-    return rows[0], rows[1:]
+        return _CsvTable([], [])
+    return _CsvTable(rows[0], rows[1:])
 
 
 class KrxScraper(BaseScraper):
@@ -112,17 +132,18 @@ class KrxScraper(BaseScraper):
 
     Attributes:
         source: 로그 접두어 ``"krx"``.
-        base_url: KRX 정보데이터시스템 기본 URL.
-        min_delay: 요청 전 무작위 지연의 하한(1.0초).
-        max_delay: 요청 전 무작위 지연의 상한(3.0초).
-        timeout: httpx 클라이언트 타임아웃(30초).
+        base_url: KRX 정보데이터시스템 기본 URL(``config.KRX_BASE_URL``).
+        min_delay: 요청 전 무작위 지연의 하한(1.0초, ``config.KRX_HTTP``).
+        max_delay: 요청 전 무작위 지연의 상한(3.0초, ``config.KRX_HTTP``).
+        timeout: httpx 클라이언트 타임아웃(30초, ``config.KRX_HTTP``).
     """
 
     source = "krx"
-    base_url = "http://data.krx.co.kr"
-    min_delay = 1.0
-    max_delay = 3.0
-    timeout = 30.0
+    base_url = KRX_BASE_URL
+    min_delay = KRX_HTTP.min_delay
+    max_delay = KRX_HTTP.max_delay
+    timeout = KRX_HTTP.timeout
+    max_retries = KRX_HTTP.max_retries
 
     # ------------------------------------------------------------------ #
     #  OTP two-step download
@@ -192,7 +213,7 @@ class KrxScraper(BaseScraper):
 
     async def _fetch_stat_csv(
         self, url_code: str, extra_params: dict[str, Any],
-    ) -> tuple[list[str], list[list[str]]]:
+    ) -> _CsvTable:
         """MDCSTAT 통계 CSV를 OTP 2단계로 내려받아 헤더와 행으로 나눈다.
 
         Args:
@@ -200,7 +221,7 @@ class KrxScraper(BaseScraper):
             extra_params: 공통 파라미터에 더할 화면별 파라미터.
 
         Returns:
-            ``(headers, rows)``. 데이터 행이 없으면 ``([], [])``.
+            ``_CsvTable(headers, rows)``. 데이터 행이 없으면 ``([], [])``.
 
         Raises:
             KrxBlockedError: KRX 가 OTP 발급이나 CSV 다운로드를 막았을 때.
