@@ -182,7 +182,7 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.from_json:
-        d = json.loads(DATA_PATH.read_text())
+        d = json.loads(DATA_PATH.read_text(encoding="utf-8"))
     else:
         d = asyncio.run(fetch())
         DATA_PATH.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n")

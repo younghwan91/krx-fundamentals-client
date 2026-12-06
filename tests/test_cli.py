@@ -112,7 +112,8 @@ def test_readme_cli_command_matches_entry_points():
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    scripts = tomllib.loads((root / "pyproject.toml").read_text())["project"]["scripts"]
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    scripts = pyproject["project"]["scripts"]
     # uvx <패키지명> 이 바로 돌도록 패키지명과 같은 스크립트도 둔다
     assert scripts["krx-fundamentals-client"] == scripts["krx-fundamentals"] == (
         "krx_fundamentals_client.cli:main"
