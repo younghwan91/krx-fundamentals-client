@@ -8,3 +8,11 @@ build/
 .pytest_cache/
 .ruff_cache/
 *.log
+.env.*
+.mypy_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+.superpowers/
+.claude/settings.local.json
+graphify-out/
