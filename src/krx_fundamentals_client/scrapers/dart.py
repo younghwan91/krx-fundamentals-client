@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import xml.etree.ElementTree as ET
@@ -17,12 +18,23 @@ from krx_fundamentals_client.models.schemas import (
     Shareholder,
     SharesOutstanding,
 )
-from krx_fundamentals_client.scrapers.base import BaseScraper, parse_float, parse_int
+from krx_fundamentals_client.scrapers.base import (
+    BaseScraper,
+    describe_http_error,
+    parse_float,
+    parse_int,
+)
 
 logger = logging.getLogger(__name__)
 
 #: DART 응답 status. 일한도 소진 시 이 값이 온다.
 QUOTA_EXHAUSTED_STATUS = "020"
+
+#: corpCode 매핑을 다시 받는 주기.
+CORP_MAP_TTL = timedelta(days=1)
+#: corpCode 다운로드가 실패한 뒤 다시 시도하기까지의 간격.
+#: 종목마다 수 MB ZIP 을 다시 받지 않게 한다.
+CORP_MAP_RETRY_AFTER = timedelta(minutes=5)
 
 
 class DartQuotaExceededError(Exception):
@@ -232,6 +244,8 @@ class DartScraper(BaseScraper):
         self.api_key = api_key
         self._corp_map: dict[str, str] = {}
         self._corp_map_loaded_at: datetime | None = None
+        self._corp_map_attempted_at: datetime | None = None
+        self._corp_map_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
     # API key check
@@ -288,15 +302,15 @@ class DartScraper(BaseScraper):
         if (
             self._corp_map
             and self._corp_map_loaded_at
-            and datetime.now() - self._corp_map_loaded_at < timedelta(days=1)
+            and datetime.now() - self._corp_map_loaded_at < CORP_MAP_TTL
         ):
             return self._corp_map
 
         url = f"{self.base_url}/corpCode.xml"
         try:
             resp = await self.fetch(url, params={"crtfc_key": self.api_key})
-        except Exception:
-            logger.exception("[dart] Failed to download corp code ZIP")
+        except Exception as e:
+            logger.warning("[dart] Failed to download corp code ZIP: %s", describe_http_error(e))
             return self._corp_map
 
         mapping: dict[str, str] = {}
@@ -332,10 +346,30 @@ class DartScraper(BaseScraper):
         """현재 캐시된 corp_code 매핑 반환."""
         return self._corp_map
 
+    def _corp_map_due(self, now: datetime) -> bool:
+        """매핑을 (다시) 받아야 하면 True.
+
+        비었거나 ``CORP_MAP_TTL`` 이 지났을 때 받는다. 호출자가 직접 채운 매핑
+        (``_corp_map`` 만 있고 받은 시각이 없음)은 그대로 쓴다. 실패한 직후
+        ``CORP_MAP_RETRY_AFTER`` 동안은 다시 받지 않는다.
+        """
+        if self._corp_map and (
+            self._corp_map_loaded_at is None or now - self._corp_map_loaded_at < CORP_MAP_TTL
+        ):
+            return False
+        attempted = self._corp_map_attempted_at
+        return attempted is None or now - attempted >= CORP_MAP_RETRY_AFTER
+
     async def _get_corp_code(self, ticker: str) -> str | None:
-        """티커에 대응하는 DART 고유번호를 반환."""
-        if not self._corp_map:
-            await self.load_corp_codes()
+        """티커에 대응하는 DART 고유번호를 반환.
+
+        매핑은 처음 한 번 받고 하루마다 갱신한다. 동시에 불려도 한 번만 받는다.
+        """
+        async with self._corp_map_lock:
+            now = datetime.now()
+            if self._corp_map_due(now):
+                self._corp_map_attempted_at = now
+                await self.load_corp_codes()
         code = self._corp_map.get(ticker)
         if not code:
             logger.debug("[dart] No corp_code found for ticker=%s", ticker)
@@ -366,8 +400,10 @@ class DartScraper(BaseScraper):
                 url,
                 params={"crtfc_key": self.api_key, "corp_code": corp_code},
             )
-        except Exception:
-            logger.exception("[dart] Failed to fetch company info for %s", ticker)
+        except Exception as e:
+            logger.warning(
+                "[dart] Failed to fetch company info for %s: %s", ticker, describe_http_error(e)
+            )
             return None
 
         data = resp.json()
@@ -423,10 +459,10 @@ class DartScraper(BaseScraper):
                     "reprt_code": reprt_code,
                 },
             )
-        except Exception:
-            logger.exception(
-                "[dart] Failed to fetch financials for %s/%d/%s",
-                ticker, year, report_type,
+        except Exception as e:
+            logger.warning(
+                "[dart] Failed to fetch financials for %s/%d/%s: %s",
+                ticker, year, report_type, describe_http_error(e),
             )
             return None
 
@@ -487,10 +523,10 @@ class DartScraper(BaseScraper):
                         "reprt_code": reprt_code,
                     },
                 )
-            except Exception:
-                logger.exception(
-                    "[dart] Failed to fetch financials batch (%d tickers, %d/%s)",
-                    len(batch), year, report_type,
+            except Exception as e:
+                logger.warning(
+                    "[dart] Failed to fetch financials batch (%d tickers, %d/%s): %s",
+                    len(batch), year, report_type, describe_http_error(e),
                 )
                 continue
 
@@ -547,10 +583,10 @@ class DartScraper(BaseScraper):
                         "reprt_code": REPORT_CODE[report_type],
                     },
                 )
-            except Exception:
-                logger.exception(
-                    "[dart] Failed to fetch shares outstanding for %s/%d/%s",
-                    ticker, year, report_type,
+            except Exception as e:
+                logger.warning(
+                    "[dart] Failed to fetch shares outstanding for %s/%d/%s: %s",
+                    ticker, year, report_type, describe_http_error(e),
                 )
                 continue
 
@@ -596,9 +632,10 @@ class DartScraper(BaseScraper):
                     "reprt_code": "11011",
                 },
             )
-        except Exception:
-            logger.exception(
-                "[dart] Failed to fetch dividends for %s/%d", ticker, year,
+        except Exception as e:
+            logger.warning(
+                "[dart] Failed to fetch dividends for %s/%d: %s",
+                ticker, year, describe_http_error(e),
             )
             return None
 
@@ -630,9 +667,10 @@ class DartScraper(BaseScraper):
                     "reprt_code": "11011",
                 },
             )
-        except Exception:
-            logger.exception(
-                "[dart] Failed to fetch shareholders for %s/%d", ticker, year,
+        except Exception as e:
+            logger.warning(
+                "[dart] Failed to fetch shareholders for %s/%d: %s",
+                ticker, year, describe_http_error(e),
             )
             return []
 
@@ -676,9 +714,10 @@ class DartScraper(BaseScraper):
                     "reprt_code": "11011",
                 },
             )
-        except Exception:
-            logger.exception(
-                "[dart] Failed to fetch executives for %s/%d", ticker, year,
+        except Exception as e:
+            logger.warning(
+                "[dart] Failed to fetch executives for %s/%d: %s",
+                ticker, year, describe_http_error(e),
             )
             return []
 

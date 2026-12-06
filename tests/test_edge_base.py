@@ -187,15 +187,59 @@ async def test_request_exhausting_retries_reraises_last_exception(sleeps):
     assert exc.value is errors[-1]
     assert client.request.await_count == scraper.max_retries == 3
     backoffs = sleeps[1::2]  # throttle 과 재시도 대기가 번갈아 온다
-    assert len(sleeps) == 6
-    assert [int(w) for w in backoffs] == [2, 4, 8]
+    assert len(sleeps) == 5  # 마지막 실패 뒤에는 기다리지 않는다
+    assert [int(w) for w in backoffs] == [2, 4]
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404])
+async def test_request_client_error_is_not_retried(sleeps, code):
+    scraper, client = _scraper_with([_status(code), _ok()])
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        await scraper.fetch(_URL)
+    assert exc.value.response.status_code == code
+    assert client.request.await_count == 1
+    assert sleeps == [0.0]  # throttle 만, 백오프 없음
+
+
+@pytest.mark.parametrize("code", [408, 429])
+async def test_request_timeout_and_rate_limit_are_retried(sleeps, code):
+    ok = _ok()
+    scraper, client = _scraper_with([_status(code), ok])
+    assert await scraper.fetch(_URL) is ok
+    assert client.request.await_count == 2
+
+
+async def test_request_zero_max_retries_is_rejected(sleeps):
+    scraper, client = _scraper_with([_ok()])
+    scraper.max_retries = 0
+    with pytest.raises(ValueError, match="max_retries"):
+        await scraper.fetch(_URL)
+    client.request.assert_not_called()
+
+
+async def test_retry_log_does_not_contain_query_string(sleeps, caplog):
+    secret = "SECRET-KEY-123"
+    req = httpx.Request("GET", f"{_URL}?crtfc_key={secret}")
+    failed = httpx.Response(503, request=req)
+    scraper, _ = _scraper_with([failed, _ok()])
+    with caplog.at_level("WARNING", logger="krx_fundamentals_client"):
+        await scraper.fetch(_URL, params={"crtfc_key": secret})
+    assert "HTTP 503" in caplog.text
+    assert secret not in caplog.text
+
+
+def test_describe_http_error():
+    resp = _status(500)
+    err = httpx.HTTPStatusError("boom ?crtfc_key=x", request=resp.request, response=resp)
+    assert base.describe_http_error(err) == "HTTP 500"
+    assert base.describe_http_error(httpx.ConnectError("?crtfc_key=x")) == "ConnectError"
 
 
 async def test_request_exhausting_retries_on_status_raises_http_status_error(sleeps):
-    scraper, client = _scraper_with([_status(500), _status(502), _status(404)])
+    scraper, client = _scraper_with([_status(500), _status(502), _status(503)])
     with pytest.raises(httpx.HTTPStatusError) as exc:
         await scraper.fetch(_URL)
-    assert exc.value.response.status_code == 404
+    assert exc.value.response.status_code == 503
     assert client.request.await_count == 3
 
 

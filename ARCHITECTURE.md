@@ -126,15 +126,15 @@ BaseScraper.fetch(url) | fetch_post(url) ─ _request(method)
   └ for attempt in 1..max_retries:
         _throttle()  (random.uniform(min_delay, max_delay) 초 대기)
         client.request ─ raise_for_status
-        HTTPStatusError | RequestError → 2**attempt + random() 초 대기 후 재시도
-    마지막 예외를 그대로 올린다 (4xx 도 재시도 대상이다)
+        5xx·408·429·RequestError → 2**attempt + random() 초 대기 후 재시도 (마지막 시도 뒤에는 기다리지 않는다)
+    그 밖의 4xx 는 바로, 마지막 시도의 예외는 그대로 올린다. 로그에는 URL 대신 describe_http_error(e) 를 적는다
 ```
 
 ### DART 재무제표
 
 ```text
 DartScraper.fetch_financials(ticker, year, report_type, on_status)
-  ├ _require_corp_code ─ _check_api_key ─ _get_corp_code ─ (매핑이 비면) load_corp_codes
+  ├ _require_corp_code ─ _check_api_key ─ _get_corp_code ─ (잠금 안에서, _corp_map_due 면) load_corp_codes
   ├ fetch(base_url/fnlttSinglAcnt.json, crtfc_key·corp_code·bsns_year·reprt_code=REPORT_CODE[...])
   ├ _check_response(data, context, on_status)   020 → DartQuotaExceededError, 그 밖 non-000 → None
   ├ _parse_financial_rows(list)  ACCOUNT_MAP 으로 계정명 → 필드, 연결(CFS) 우선, frmtrm_amount → *_prior, _calc_yoy → *_yoy
@@ -144,9 +144,9 @@ fetch_shares_outstanding: SHARES_REPORT_FALLBACK(사업→3분기→반기→1�
 fetch_dividends: alotMatter.json(reprt_code 11011) ─ _parse_dividend_rows ─ _dividend_row_value
 ```
 
-`_get_corp_code` 는 매핑이 비었을 때만 `load_corp_codes` 를 부른다. 24시간 만료 검사는 `load_corp_codes` 안에만 있어,
-한 인스턴스를 하루 넘게 쓰면 `fetch_*` 는 오래된 매핑을 그대로 쓴다. 반대로 매핑 다운로드가 실패하면 매핑이 빈 채로 남아
-다음 `_get_corp_code` 호출마다 다시 내려받는다.
+`_get_corp_code` 는 `asyncio.Lock` 안에서 `_corp_map_due` 를 보고 `load_corp_codes` 를 부른다. 매핑이 비었거나
+`CORP_MAP_TTL`(1일)이 지났으면 받고, 다운로드가 실패하면 `CORP_MAP_RETRY_AFTER`(5분) 동안 다시 받지 않는다.
+동시에 불려도 한 번만 받는다. 호출자가 `_corp_map` 을 직접 채우면(받은 시각 없음) 그대로 쓴다.
 
 ### 네이버·KRX
 
