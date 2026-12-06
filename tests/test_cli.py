@@ -173,6 +173,48 @@ def test_main_picks_ascii_for_cp949_stdout(fake_naver, monkeypatch):
     assert "삼성전자" in out and "#####-----  50%" in out
 
 
+def _cp1252_stream(monkeypatch, name):
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, name, io.TextIOWrapper(raw, encoding="cp1252"))
+    return raw
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"], ["--csv"]])
+def test_main_switches_cp1252_stdout_to_utf8(fake_naver, monkeypatch, flags):
+    # 영어 Windows 에서 리다이렉트·파이프하면 stdout 이 cp1252 — 한글을 못 써서 죽었다 (#41)
+    import sys
+
+    fake_naver([_ratio()])
+    raw = _cp1252_stream(monkeypatch, "stdout")
+    assert cli.main(["005930", *flags]) == 0
+    sys.stdout.flush()
+    assert "삼성전자" in raw.getvalue().decode("utf-8")
+
+
+def test_main_switches_cp1252_stderr_to_utf8(fake_naver, monkeypatch):
+    import sys
+
+    fake_naver([])
+    raw = _cp1252_stream(monkeypatch, "stderr")
+    assert cli.main(["없는종목"]) == 1
+    sys.stderr.flush()
+    assert "찾지 못했습니다" in raw.getvalue().decode("utf-8")
+
+
+def test_main_keeps_utf8_stdout_bars_after_switch(fake_naver, monkeypatch):
+    # cp1252 를 UTF-8 로 바꾼 뒤에는 막대 글자도 그대로 쓴다
+    import sys
+
+    fake_naver([_ratio()])
+    raw = _cp1252_stream(monkeypatch, "stdout")
+    assert cli.main(["005930"]) == 0
+    sys.stdout.flush()
+    assert "█████░░░░░  50%" in raw.getvalue().decode("utf-8")
+
+
 def test_main_keeps_block_bars_on_utf8(fake_naver, capsys):
     fake_naver([_ratio()])
     assert cli.main(["005930"]) == 0
