@@ -2,19 +2,27 @@
 
     uvx krx-fundamentals-client 삼성전자 SK하이닉스 005380
     krx-fundamentals 삼성전자 --json
+    krx-fundamentals 삼성전자 --csv > ratios.csv
+    DART_API_KEY=... krx-fundamentals 삼성전자 --financials 5   # DART 재무제표 최근 5개년
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import json
+import os
 import sys
 import unicodedata
 from collections.abc import Callable, Sequence
+from datetime import date
+
+from pydantic import BaseModel
 
 from krx_fundamentals_client.easy import is_ticker, same_name
-from krx_fundamentals_client.models.schemas import InvestmentRatio
+from krx_fundamentals_client.models.schemas import FinancialStatement, InvestmentRatio
+from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError, DartScraper
 from krx_fundamentals_client.scrapers.naver import NaverScraper
 
 _BAR_WIDTH = 10
@@ -38,13 +46,14 @@ def _num(value: float | None, suffix: str = "", decimal: int = 2) -> str:
 
 
 def _krw_eok(value: float | None) -> str:
-    """억원 단위 값을 "1,268조 6,425억" 꼴로."""
+    """억원 단위 값을 "1,268조 6,425억" 꼴로. 음수(영업손실 등)는 앞에 "-"."""
     if value is None:
         return "-"
-    jo, eok = divmod(round(value), 10_000)
+    sign = "-" if value < 0 else ""
+    jo, eok = divmod(abs(round(value)), 10_000)
     if jo and eok:
-        return f"{jo:,}조 {eok:,}억"
-    return f"{jo:,}조" if jo else f"{eok:,}억"
+        return f"{sign}{jo:,}조 {eok:,}억"
+    return f"{sign}{jo:,}조" if jo else f"{sign}{eok:,}억"
 
 
 def range_bar(r: InvestmentRatio, ascii_only: bool = False) -> str:
@@ -129,8 +138,19 @@ def stdout_needs_ascii() -> bool:
     return False
 
 
+def print_models(models: Sequence[BaseModel], model: type[BaseModel], fmt: str) -> None:
+    """``fmt`` 가 json 이면 JSON 배열, csv 면 모델 필드를 헤더로 한 CSV 를 stdout 에."""
+    rows = [m.model_dump(mode="json") for m in models]
+    if fmt == "json":
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
+    writer = csv.DictWriter(sys.stdout, fieldnames=list(model.model_fields), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+
+
 async def run(
-    queries: Sequence[str], as_json: bool, sort: str | None = None, ascii_only: bool = False
+    queries: Sequence[str], fmt: str = "table", sort: str | None = None, ascii_only: bool = False
 ) -> int:
     naver = NaverScraper()
     naver.min_delay, naver.max_delay = 0.1, 0.3  # 몇 종목뿐이라 짧게
@@ -153,11 +173,97 @@ async def run(
         return 1
     if sort:
         ratios = sort_ratios(ratios, sort)
-    if as_json:
-        print(json.dumps([r.model_dump(mode="json") for r in ratios], ensure_ascii=False, indent=2))
-    else:
+    if fmt == "table":
         print(render_table(ratios, ascii_only))
         print("\n출처: 네이버 증권 · 투자 판단의 근거가 아닌 참고용 수치입니다.")
+    else:
+        print_models(ratios, InvestmentRatio, fmt)
+    return 0
+
+
+def _won(value: float | None) -> str:
+    """원 단위 값을 조·억으로."""
+    return "-" if value is None else _krw_eok(value / 1e8)
+
+
+def debt_ratio(fs: FinancialStatement) -> float | None:
+    """부채비율(%) = 부채총계 / 자본총계 × 100. 자본이 0 이하이거나 값이 없으면 None."""
+    if fs.total_liabilities is None or not fs.total_equity or fs.total_equity <= 0:
+        return None
+    return fs.total_liabilities / fs.total_equity * 100
+
+
+FIN_COLUMNS: list[tuple[str, Callable[[FinancialStatement], str]]] = [
+    ("연도", lambda f: str(f.year)),
+    ("매출액", lambda f: _won(f.revenue)),
+    ("영업이익", lambda f: _won(f.operating_income)),
+    ("순이익", lambda f: _won(f.net_income)),
+    ("부채비율", lambda f: _num(debt_ratio(f), "%")),
+]
+
+
+def render_financials(
+    title: str, statements: Sequence[FinancialStatement], ascii_only: bool
+) -> str:
+    """한 종목의 연도별 재무 요약표. 행 = 연도."""
+    grid = [[label for label, _ in FIN_COLUMNS]]
+    grid += [[fmt(fs) for _, fmt in FIN_COLUMNS] for fs in statements]
+    widths = [max(display_width(row[c]) for row in grid) for c in range(len(FIN_COLUMNS))]
+    lines = ["  ".join(_pad(v, w, right=i > 0) for i, (v, w) in enumerate(zip(row, widths)))
+             for row in grid]
+    rule = (_ASCII if ascii_only else _BLOCKS)[2] * display_width(lines[0])
+    return "\n".join([title, lines[0], rule, *lines[1:]])
+
+
+async def run_financials(
+    queries: Sequence[str], years: int, api_key: str, fmt: str = "table", ascii_only: bool = False
+) -> int:
+    """DART 사업보고서(연결 우선)에서 최근 ``years`` 개 사업연도 재무 요약을 종목마다."""
+    this_year = date.today().year
+    span = range(this_year - years, this_year)  # 올해 사업보고서는 내년 3월에 나온다
+    naver = NaverScraper()
+    try:
+        targets: list[tuple[str, str]] = []
+        for q in queries:
+            code = await resolve(naver, q)
+            if code is None:
+                print(f"'{q}' 에 맞는 종목을 찾지 못했습니다.", file=sys.stderr)
+            elif code not in [c for _, c in targets]:
+                targets.append((q, code))
+    finally:
+        await naver.close()
+
+    dart = DartScraper(api_key=api_key)
+    found: list[tuple[str, str, list[FinancialStatement]]] = []
+    try:
+        for q, code in targets:
+            statements = [await dart.fetch_financials(code, y) for y in span]
+            found.append((q, code, [fs for fs in statements if fs is not None]))
+    except DartQuotaExceededError:
+        print("DART API 일일 호출 한도를 다 썼습니다. 내일 다시 시도하세요.", file=sys.stderr)
+        return 1
+    finally:
+        await dart.close()
+
+    for q, code, statements in found:
+        if not statements:
+            missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
+            print(missing, file=sys.stderr)
+    found = [f for f in found if f[2]]
+    if not found:
+        return 1
+    if fmt != "table":
+        print_models([fs for _, _, sts in found for fs in sts], FinancialStatement, fmt)
+        return 0
+    blocks = []
+    for q, code, statements in found:
+        title = code if q.upper() == code else f"{q} ({code})"
+        blocks.append(render_financials(title, statements, ascii_only))
+    print("\n\n".join(blocks))
+    print(
+        "\n출처: DART 사업보고서(연결 우선, 없으면 개별)"
+        " · 투자 판단의 근거가 아닌 참고용 수치입니다."
+    )
     return 0
 
 
@@ -171,14 +277,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         epilog="예: krx-fundamentals 삼성전자 SK하이닉스 005380",
     )
     parser.add_argument("stocks", nargs="+", metavar="종목", help="종목명 또는 6자리 종목코드")
-    parser.add_argument("--json", action="store_true", help="표 대신 InvestmentRatio JSON 으로")
+    out = parser.add_mutually_exclusive_group()
+    out.add_argument("--json", action="store_true", help="표 대신 JSON 으로")
+    out.add_argument("--csv", action="store_true", help="표 대신 CSV 로 (예: --csv > out.csv)")
     parser.add_argument(
         "--sort",
         choices=sorted(SORT_KEYS),
         help="열 순서: per·pbr 은 낮은 순, dividend(배당수익률)·cap(시가총액)은 높은 순",
     )
+    parser.add_argument(
+        "--financials",
+        type=_years_arg,
+        metavar="N",
+        help="투자지표 대신 DART 재무제표 최근 N개 사업연도(1~10). 환경변수 DART_API_KEY 필요",
+    )
     args = parser.parse_args(argv)
-    return asyncio.run(run(args.stocks, args.json, args.sort, ascii_only=stdout_needs_ascii()))
+    fmt = "json" if args.json else "csv" if args.csv else "table"
+    ascii_only = stdout_needs_ascii()
+    if args.financials is None:
+        return asyncio.run(run(args.stocks, fmt, args.sort, ascii_only=ascii_only))
+    if args.sort:
+        parser.error("--sort 는 --financials 와 함께 쓸 수 없습니다")
+    api_key = os.environ.get("DART_API_KEY", "").strip()
+    if not api_key:
+        print(
+            "--financials 에는 DART API 키가 필요합니다.\n"
+            "https://opendart.fss.or.kr 에서 무료로 받아 환경변수 DART_API_KEY 에 넣으세요"
+            " (예: export DART_API_KEY=...).",
+            file=sys.stderr,
+        )
+        return 2
+    return asyncio.run(run_financials(args.stocks, args.financials, api_key, fmt, ascii_only))
+
+
+def _years_arg(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"정수가 아닙니다: {text!r}") from None
+    if not 1 <= n <= 10:
+        raise argparse.ArgumentTypeError("1~10 사이로 주세요 (DART 일일 호출 한도)")
+    return n
 
 
 if __name__ == "__main__":
