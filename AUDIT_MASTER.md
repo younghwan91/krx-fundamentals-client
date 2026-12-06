@@ -501,4 +501,9 @@ H1·H2·H3 은 `fix/audit-critical-high` 에서 고쳤다(회귀 테스트: `tes
 정적 테스트(감사 D): `tests/test_edge_*.py` 5개 파일, 194개. 위 L7·L15·L18 은 올바른 동작을 기대하는
 `xfail(strict=False, reason="AUDIT: ...")` 6개로 고정했다. 고치면 XPASS 가 되므로 그때 마크를 지운다.
 
+**처리 현황 (2026-12-07 추가).** 위 표의 2~5 와 L2·L3·L4·L5·L7·L15·L18 은 이슈 #35~#44 로 옮겨 모두 고쳤다
+(PR #49~#57, 항목별 대응은 [ROADMAP.md](ROADMAP.md) "끝낸 것"). L7·L15·L18 의 `xfail` 6개는 PR #51 에서 지웠다.
+M9 는 계획과 달리 요청 간격 유지를 `fetch_batch` 한 번 안으로 한정했다 — quant-airflow 가 한 인스턴스를
+`Semaphore(8)` 로 나눠 쓰므로 인스턴스 전체를 줄 세우면 그쪽 수집이 약 8배 느려진다. 남은 것은 M5 일부와 L1·L8~L14·L17.
+
 감사 A 가 `examples/`·`scripts/` 를 직접 열지 못해 그 두 디렉터리는 감사 B·C 의 읽기 결과만 반영했다.

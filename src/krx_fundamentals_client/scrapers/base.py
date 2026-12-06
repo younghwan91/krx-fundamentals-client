@@ -117,6 +117,10 @@ class BaseScraper(ABC):
     의 상수(``DEFAULT_HTTP`` 등)에서 온다. 인스턴스마다 바꾸려면 생성자에
     ``http=HttpConfig(...)`` 를 넘기거나 인스턴스 속성을 직접 바꾼다.
 
+    인스턴스 하나는 이벤트 루프 하나에서만 쓴다. httpx 클라이언트가 처음 쓴 루프에
+    묶이므로, ``asyncio.run`` 을 두 번 부르며 같은 인스턴스를 쓰면 "Event loop is
+    closed" 로 실패한다. 루프마다 새로 만들고 ``async with`` 로 닫는다.
+
     Attributes:
         source: 로그 접두어로 쓰는 소스 이름. 하위 클래스가 정한다.
         base_url: API 기본 URL.
