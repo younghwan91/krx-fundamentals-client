@@ -19,6 +19,9 @@ from krx_fundamentals_client.scrapers.naver import NaverScraper
 
 _TICKER = re.compile(r"^[0-9A-Z]{6}$")
 _BAR_WIDTH = 10
+# 기본 막대·구분선 글자와, 이를 못 쓰는 출력(Windows cp949 콘솔·리다이렉트)용 ASCII 대체
+_BLOCKS = ("█", "░", "─")
+_ASCII = ("#", "-", "-")
 
 
 def display_width(text: str) -> int:
@@ -45,13 +48,14 @@ def _krw_eok(value: float | None) -> str:
     return f"{jo:,}조" if jo else f"{eok:,}억"
 
 
-def range_bar(r: InvestmentRatio) -> str:
+def range_bar(r: InvestmentRatio, ascii_only: bool = False) -> str:
     """52주 최저~최고 사이에서 현재가가 어디쯤인지 막대와 %로."""
     if r.price is None or r.low_52w is None or r.high_52w is None or r.high_52w <= r.low_52w:
         return "-"
     pos = min(max((r.price - r.low_52w) / (r.high_52w - r.low_52w), 0.0), 1.0)
     filled = round(pos * _BAR_WIDTH)
-    return "█" * filled + "░" * (_BAR_WIDTH - filled) + f" {pos * 100:3.0f}%"
+    full, empty, _ = _ASCII if ascii_only else _BLOCKS
+    return full * filled + empty * (_BAR_WIDTH - filled) + f" {pos * 100:3.0f}%"
 
 
 ROWS: list[tuple[str, Callable[[InvestmentRatio], str]]] = [
@@ -64,15 +68,15 @@ ROWS: list[tuple[str, Callable[[InvestmentRatio], str]]] = [
     ("BPS", lambda r: _num(r.bps, "원", 0)),
     ("배당수익률", lambda r: _num(r.dividend_yield, "%")),
     ("외국인소진율", lambda r: _num(r.foreign_ratio, "%")),
-    ("52주 위치", range_bar),
-]
+]  # 마지막 "52주 위치" 행은 출력 인코딩에 따라 막대 글자가 달라 render_table 이 붙인다
 
 
-def render_table(ratios: Sequence[InvestmentRatio]) -> str:
-    """종목을 열로, 지표를 행으로 둔 비교표 문자열."""
+def render_table(ratios: Sequence[InvestmentRatio], ascii_only: bool = False) -> str:
+    """종목을 열로, 지표를 행으로 둔 비교표 문자열. ``ascii_only`` 면 막대·구분선을 ASCII 로."""
     header = [""] + [r.name or r.ticker for r in ratios]
     sub = [""] + [r.ticker for r in ratios]
     body = [[label] + [fmt(r) for r in ratios] for label, fmt in ROWS]
+    body.append(["52주 위치"] + [range_bar(r, ascii_only) for r in ratios])
     grid = [header, sub, *body]
     widths = [max(display_width(row[c]) for row in grid) for c in range(len(header))]
 
@@ -81,7 +85,7 @@ def render_table(ratios: Sequence[InvestmentRatio]) -> str:
         cells += [_pad(v, w, right=True) for v, w in zip(row[1:], widths[1:])]
         return "  ".join(cells).rstrip()
 
-    rule = "─" * (sum(widths) + 2 * (len(widths) - 1))
+    rule = (_ASCII if ascii_only else _BLOCKS)[2] * (sum(widths) + 2 * (len(widths) - 1))
     return "\n".join([line(header), line(sub), rule, *(line(row) for row in body)])
 
 
@@ -113,7 +117,18 @@ async def resolve(naver: NaverScraper, query: str) -> str | None:
     return exact[0] if exact else hits[0][0]
 
 
-async def run(queries: Sequence[str], as_json: bool, sort: str | None = None) -> int:
+def stdout_needs_ascii() -> bool:
+    """지금 stdout 인코딩이 막대·구분선 글자를 못 쓰면 True (예: Windows cp949 로 리다이렉트)."""
+    try:
+        "".join(_BLOCKS).encode(sys.stdout.encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return True
+    return False
+
+
+async def run(
+    queries: Sequence[str], as_json: bool, sort: str | None = None, ascii_only: bool = False
+) -> int:
     naver = NaverScraper()
     naver.min_delay, naver.max_delay = 0.1, 0.3  # 몇 종목뿐이라 짧게
     try:
@@ -138,7 +153,7 @@ async def run(queries: Sequence[str], as_json: bool, sort: str | None = None) ->
     if as_json:
         print(json.dumps([r.model_dump(mode="json") for r in ratios], ensure_ascii=False, indent=2))
     else:
-        print(render_table(ratios))
+        print(render_table(ratios, ascii_only))
         print("\n출처: 네이버 증권 · 투자 판단의 근거가 아닌 참고용 수치입니다.")
     return 0
 
@@ -160,7 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="열 순서: per·pbr 은 낮은 순, dividend(배당수익률)·cap(시가총액)은 높은 순",
     )
     args = parser.parse_args(argv)
-    return asyncio.run(run(args.stocks, args.json, args.sort))
+    return asyncio.run(run(args.stocks, args.json, args.sort, ascii_only=stdout_needs_ascii()))
 
 
 if __name__ == "__main__":
