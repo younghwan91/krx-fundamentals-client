@@ -18,6 +18,9 @@
 - 서버 시절에 쓰던 `DartScraper.scrape()`·`NaverScraper.scrape()`·`NaverConsensusScraper.scrape()`·`KrxScraper.scrape()`, `BaseScraper.make_id()`, `DartScraper.get_corp_map()` 은 `DeprecationWarning` 을 내고 다음 릴리스에서 사라집니다. 레포 안과 알려진 사용처에서 부르는 곳이 없습니다.
 
 ### 고침
+- DART: 점검 페이지 같은 JSON 아닌 응답이나 재시도 뒤의 요청 실패가 더는 "공시 없음"과 같은 `None` 으로 숨지 않습니다. `on_status` 로 `transport`·`invalid_json` 을 받고, 배치는 그 청크만 건너뜁니다. 발행주식수는 요청이 실패하면 다른 보고서 값으로 넘어가지 않습니다 (#35).
+- DART 일한도가 중간에 떨어져도 받은 결과를 버리지 않습니다. `DartQuotaExceededError.partial` 에 배치·연도별 결과가 남고, CLI `--financials` 는 받은 종목을 출력한 뒤 종료 코드 1 (#36).
+- 최대주주 목록에서 합계 행("계")을 뺍니다 (#38).
 - DART API 키가 로그에 남지 않습니다. 요청 실패 로그에 URL(쿼리의 `crtfc_key`)과 트레이스백 대신 `HTTP 500`·`ConnectError` 같은 요약만 적습니다.
 - DART `corp_code` 매핑: 다운로드가 실패해도 종목마다 다시 받지 않고 5분 뒤에 다시 시도합니다. 24시간이 지나면 실제로 갱신하고, 동시에 불려도 한 번만 받습니다.
 - 재시도: 408·429 를 뺀 4xx(401·403·404 등)는 다시 보내지 않고, 마지막 시도 뒤에 기다리지 않습니다(잘못된 코드 하나에 약 17초 걸리던 것). `max_retries` 가 1 미만이면 `ValueError`.
