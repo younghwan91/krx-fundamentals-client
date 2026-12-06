@@ -133,3 +133,37 @@ def test_main_sort_flag(fake_naver, capsys):
     fake_naver([_ratio(ticker="000001", per=9.0), _ratio(ticker="000002", per=4.0)])
     assert cli.main(["000001", "000002", "--sort", "per", "--json"]) == 0
     assert [r["ticker"] for r in json.loads(capsys.readouterr().out)] == ["000002", "000001"]
+
+
+def test_render_table_encodes_in_cp949():
+    # Windows 한국어 콘솔·리다이렉트는 cp949 — 블록 문자(█░)는 인코딩되지 않는다
+    table = cli.render_table([_ratio()], ascii_only=True)
+    table.encode("cp949")
+    assert "█" not in table and "░" not in table and "─" not in table
+    assert "#####-----  50%" in table
+
+
+def _cp949_stdout(monkeypatch):
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp949"))
+    return raw
+
+
+def test_main_picks_ascii_for_cp949_stdout(fake_naver, monkeypatch):
+    fake_naver([_ratio()])
+    raw = _cp949_stdout(monkeypatch)
+    import sys
+
+    assert cli.main(["005930"]) == 0
+    sys.stdout.flush()
+    out = raw.getvalue().decode("cp949")
+    assert "삼성전자" in out and "#####-----  50%" in out
+
+
+def test_main_keeps_block_bars_on_utf8(fake_naver, capsys):
+    fake_naver([_ratio()])
+    assert cli.main(["005930"]) == 0
+    assert "█████░░░░░  50%" in capsys.readouterr().out
