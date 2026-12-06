@@ -16,6 +16,7 @@ from krx_fundamentals_client.models.schemas import (
 )
 from krx_fundamentals_client.scrapers.dart import DartScraper
 from krx_fundamentals_client.scrapers.naver import NaverScraper
+from tests.dart_fakes import batch_from
 
 _SEARCH = {
     "삼성전자": [("005930", "삼성전자", Market.KOSPI), ("005935", "삼성전자우", Market.KOSPI)],
@@ -44,6 +45,7 @@ def dart(monkeypatch):
             None if y == 2024 else FinancialStatement(ticker=t, year=y, report_type=report_type)
         )
     )
+    inst.fetch_financials_batch = batch_from(inst)
     inst.fetch_dividends = AsyncMock(
         side_effect=lambda t, y: None if y == 2024 else Dividend(ticker=t, year=y)
     )

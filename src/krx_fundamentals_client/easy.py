@@ -198,6 +198,27 @@ def _as_years(years: int | Iterable[int]) -> list[int]:
     return [years] if isinstance(years, int) else list(years)
 
 
+async def _resolve_all(naver: NaverScraper, queries: Sequence[str]) -> list[str]:
+    """종목들을 코드로 정한다. 같은 코드는 한 번만 남긴다.
+
+    Args:
+        naver: 검색에 쓸 열린 ``NaverScraper``.
+        queries: 종목명 또는 6자리 코드 목록.
+
+    Returns:
+        종목코드 목록. 입력 순서를 따른다.
+
+    Raises:
+        StockNotFoundError: 어느 하나라도 종목을 정하지 못했을 때.
+    """
+    tickers: list[str] = []
+    for q in queries:
+        code = await resolve_ticker(naver, q)
+        if code not in tickers:
+            tickers.append(code)
+    return tickers
+
+
 async def _ratios(queries: list[str]) -> tuple[list[InvestmentRatio], list[str]]:
     """종목들을 코드로 정하고 네이버 투자지표를 받는다.
 
@@ -212,11 +233,7 @@ async def _ratios(queries: list[str]) -> tuple[list[InvestmentRatio], list[str]]
     """
     naver = NaverScraper()
     try:
-        tickers: list[str] = []
-        for q in queries:
-            code = await resolve_ticker(naver, q)
-            if code not in tickers:
-                tickers.append(code)
+        tickers = await _resolve_all(naver, queries)
         ratios = await naver.fetch_batch(tickers)
     finally:
         await naver.close()
@@ -246,6 +263,109 @@ def get_ratios(stocks: str | Sequence[str]) -> list[InvestmentRatio]:
     return ratios
 
 
+async def _open_for(stocks: Sequence[str], api_key: str) -> tuple[list[str], DartScraper]:
+    """키를 확인하고 종목들을 코드로 정한 뒤 DART 를 연다.
+
+    키가 비었으면 네트워크 요청 전에 :class:`DartKeyError` 를 올린다.
+
+    Args:
+        stocks: 종목명 또는 6자리 코드 목록.
+        api_key: DART OpenAPI 인증키.
+
+    Returns:
+        ``(종목코드 목록, corpCode 를 받아 둔 DartScraper)``. 다 쓰면 호출자가 닫는다.
+
+    Raises:
+        DartKeyError: 키가 비었거나 틀렸을 때.
+        StockNotFoundError: 종목을 하나로 정하지 못했을 때.
+        DartQuotaExceededError: corpCode 를 받다가 일한도를 다 썼을 때.
+    """
+    if not api_key or not api_key.strip():
+        await open_dart(api_key)  # 네트워크 전에 DartKeyError
+    naver = NaverScraper()
+    try:
+        tickers = await _resolve_all(naver, stocks)
+    finally:
+        await naver.close()
+    return tickers, await open_dart(api_key)
+
+
+async def fetch_financials_by_year(
+    dart: DartScraper,
+    tickers: list[str],
+    years: Sequence[int],
+    report_type: ReportType = ReportType.ANNUAL,
+) -> list[FinancialStatement]:
+    """여러 종목의 재무제표를 연도마다 배치 호출(``fnlttMultiAcnt``) 한 번으로 받는다.
+
+    종목×연도마다 부르는 것보다 DART 호출이 종목 수만큼 준다(100종목까지 한 번).
+    연결 우선 규칙은 단건 :meth:`DartScraper.fetch_financials` 와 같다.
+
+    Args:
+        dart: corpCode 를 받아 둔 열린 ``DartScraper``.
+        tickers: 6자리 종목코드 목록.
+        years: 사업연도 목록.
+        report_type: 보고서 종류. 기본은 사업보고서.
+
+    Returns:
+        종목 순서대로, 한 종목 안에서는 ``years`` 순서대로 늘어놓은 재무제표.
+        공시가 없는 (종목, 연도)는 빠진다.
+
+    Raises:
+        DartQuotaExceededError: 일한도를 다 썼을 때. 그 전에 받은 재무제표는 같은
+            순서로 ``partial`` 에 담긴다.
+    """
+    by_year: dict[int, dict[str, FinancialStatement | None]] = {}
+
+    def ordered() -> list[FinancialStatement]:
+        return [
+            fs
+            for t in tickers
+            for y in years
+            if (fs := by_year.get(y, {}).get(t)) is not None
+        ]
+
+    for year in years:
+        if year in by_year:
+            continue
+        try:
+            by_year[year] = await dart.fetch_financials_batch(
+                tickers, year, report_type=report_type
+            )
+        except DartQuotaExceededError as e:
+            if isinstance(e.partial, dict):
+                by_year[year] = e.partial  # 그해 앞 청크에서 받은 종목
+            e.partial = ordered()  # 한도 전에 받은 것은 버리지 않는다
+            raise
+    return ordered()
+
+
+async def _financials(
+    stocks: list[str], years: list[int], api_key: str, report_type: ReportType
+) -> list[FinancialStatement]:
+    """종목들을 코드로 정하고 연도마다 배치로 재무제표를 받는다.
+
+    Args:
+        stocks: 종목명 또는 6자리 코드 목록.
+        years: 사업연도 목록.
+        api_key: DART OpenAPI 인증키.
+        report_type: 보고서 종류.
+
+    Returns:
+        :func:`fetch_financials_by_year` 의 결과.
+
+    Raises:
+        DartKeyError: 키가 비었거나 틀렸을 때.
+        StockNotFoundError: 종목을 하나로 정하지 못했을 때.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때.
+    """
+    tickers, dart = await _open_for(stocks, api_key)
+    try:
+        return await fetch_financials_by_year(dart, tickers, years, report_type)
+    finally:
+        await dart.close()
+
+
 async def _dart_by_year(
     stock: str,
     years: list[int],
@@ -253,8 +373,6 @@ async def _dart_by_year(
     fetch: Callable[[DartScraper, str, int], Awaitable[T | None]],
 ) -> list[T]:
     """종목 하나를 코드로 정하고 연도마다 DART 조회를 돌린다.
-
-    키가 비었으면 네트워크 요청 전에 :class:`DartKeyError` 를 올린다.
 
     Args:
         stock: 종목명 또는 6자리 코드.
@@ -270,14 +388,7 @@ async def _dart_by_year(
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
         DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 해는 ``partial`` 에 담긴다.
     """
-    if not api_key or not api_key.strip():
-        await open_dart(api_key)  # 네트워크 전에 DartKeyError
-    naver = NaverScraper()
-    try:
-        ticker = await resolve_ticker(naver, stock)
-    finally:
-        await naver.close()
-    dart = await open_dart(api_key)
+    (ticker,), dart = await _open_for([stock], api_key)
     found: list[T] = []
     try:
         for y in years:
@@ -293,7 +404,7 @@ async def _dart_by_year(
 
 
 def get_financials(
-    stock: str,
+    stock: str | Sequence[str],
     years: int | Iterable[int],
     *,
     api_key: str,
@@ -301,26 +412,26 @@ def get_financials(
 ) -> list[FinancialStatement]:
     """DART 재무제표(연결 우선, 없으면 개별)를 연도별로 받는다. 공시가 없는 해는 빠진다.
 
+    여러 종목은 한 번에 넘긴다 — 종목 목록(corpCode)을 한 번만 받고, 연도마다 배치
+    호출 한 번으로 모든 종목을 받는다. 반복문으로 한 종목씩 부르면 그때마다 목록을
+    새로 받고 호출 수도 종목 수만큼 는다.
+
     Args:
-        stock: 종목명 또는 6자리 코드.
+        stock: 종목명 또는 6자리 코드. 하나 또는 여러 개.
         years: 사업연도 하나 또는 여러 개.
         api_key: DART OpenAPI 인증키. https://opendart.fss.or.kr 에서 무료로 받는다.
         report_type: 보고서 종류. 기본은 사업보고서.
 
     Returns:
-        연도별 재무제표. 공시가 없는 해는 빠진다.
+        재무제표 목록. 종목 입력 순서대로, 한 종목 안에서는 연도 순서대로 놓인다.
+        공시가 없는 해는 빠진다. 종목은 각 항목의 ``ticker`` 로 구분한다.
 
     Raises:
         DartKeyError: 키가 비었거나 틀렸을 때.
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
-        DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 해는 ``e.partial``.
+        DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 것은 ``e.partial``.
     """
-    return _run(
-        _dart_by_year(
-            stock, _as_years(years), api_key,
-            lambda d, t, y: d.fetch_financials(t, y, report_type=report_type),
-        )
-    )
+    return _run(_financials(_as_list(stock), _as_years(years), api_key, report_type))
 
 
 def get_dividends(stock: str, years: int | Iterable[int], *, api_key: str) -> list[Dividend]:

@@ -18,13 +18,14 @@ import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import NamedTuple
+from typing import NamedTuple, TextIO
 
 from pydantic import BaseModel
 
 from krx_fundamentals_client.easy import (
     DartKeyError,
     StockNotFoundError,
+    fetch_financials_by_year,
     is_ticker,
     open_dart,
     resolve_ticker,
@@ -264,17 +265,44 @@ async def resolve(naver: NaverScraper, query: str) -> str | None:
     return exact[0] if exact else hits[0][0]
 
 
+def _can_encode(stream: TextIO, text: str) -> bool:
+    """스트림 인코딩으로 ``text`` 를 쓸 수 있는지 본다.
+
+    Args:
+        stream: 검사할 텍스트 스트림.
+        text: 써 볼 문자열.
+
+    Returns:
+        인코딩되면 True. 인코딩을 모르면 ASCII 로 본다.
+    """
+    try:
+        text.encode(getattr(stream, "encoding", None) or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True
+
+
+def ensure_korean_streams() -> None:
+    """한글을 못 쓰는 stdout·stderr 를 UTF-8 로 다시 설정한다.
+
+    영어 Windows 에서 리다이렉트·파이프하면 인코딩이 cp1252 라 한글 종목명·안내에서
+    ``UnicodeEncodeError`` 로 끝난다. 한글을 쓸 수 있는 인코딩(UTF-8·cp949)은 그대로 둔다.
+    ``reconfigure`` 가 없는 스트림(테스트용 ``StringIO`` 등)은 건드리지 않는다.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None and not _can_encode(stream, "가"):
+            stream.flush()
+            reconfigure(encoding="utf-8")
+
+
 def stdout_needs_ascii() -> bool:
     """지금 stdout 인코딩이 막대·구분선 글자를 쓸 수 있는지 본다.
 
     Returns:
         못 쓰면 True (예: Windows cp949 로 리다이렉트). 인코딩을 모르면 ASCII 로 본다.
     """
-    try:
-        "".join(_BLOCKS).encode(sys.stdout.encoding or "ascii")
-    except (UnicodeEncodeError, LookupError):
-        return True
-    return False
+    return not _can_encode(sys.stdout, "".join(_BLOCKS))
 
 
 def print_models(models: Sequence[BaseModel], model: type[BaseModel], fmt: str) -> None:
@@ -443,21 +471,22 @@ async def run_financials(
     except DartQuotaExceededError:
         print(_QUOTA_MESSAGE, file=sys.stderr)
         return 1
-    found: list[tuple[str, str, list[FinancialStatement]]] = []
     quota_hit = False
     try:
-        for q, code in targets:
-            fetched = [await dart.fetch_financials(code, y) for y in span]
-            found.append((q, code, [fs for fs in fetched if fs is not None]))
-    except DartQuotaExceededError:
-        quota_hit = True  # 그 전에 받은 종목은 아래에서 그대로 출력한다
+        # 연도마다 배치 한 번 — 종목×연도로 부르면 DART 호출이 종목 수만큼 는다
+        statements = await fetch_financials_by_year(dart, [c for _, c in targets], list(span))
+    except DartQuotaExceededError as e:
+        quota_hit = True  # 그 전에 받은 것은 아래에서 그대로 출력한다
+        statements = e.partial if isinstance(e.partial, list) else []
     finally:
         await dart.close()
 
-    for q, code, statements in found:
-        if not statements:
-            missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
-            print(missing, file=sys.stderr)
+    found = [(q, code, [fs for fs in statements if fs.ticker == code]) for q, code in targets]
+    if not quota_hit:  # 한도로 못 받은 종목을 "공시 없음"으로 알리지 않는다
+        for q, code, sts in found:
+            if not sts:
+                missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
+                print(missing, file=sys.stderr)
     found = [f for f in found if f[2]]
     if found:
         if fmt != "table":
@@ -519,6 +548,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     fmt = "json" if args.json else "csv" if args.csv else "table"
+    ensure_korean_streams()
     ascii_only = stdout_needs_ascii()
     if args.financials is None:
         return asyncio.run(run(args.stocks, fmt, args.sort, ascii_only=ascii_only))

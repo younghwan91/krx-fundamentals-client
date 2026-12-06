@@ -92,7 +92,7 @@ fs = to_dataframe(get_financials("삼성전자", range(2021, 2026), api_key="...
 print(ratios[["name", "price", "per", "pbr", "dividend_yield"]])
 ```
 
-An ambiguous name such as `"삼성"` raises `StockNotFoundError` with the candidates instead of picking one, and an empty or wrong DART key raises `DartKeyError` instead of returning an empty list. `get_dividends` returns dividend history. The [notebook](examples/quickstart.ipynb) is saved with its outputs.
+An ambiguous name such as `"삼성"` raises `StockNotFoundError` with the candidates instead of picking one, and an empty or wrong DART key raises `DartKeyError` instead of returning an empty list. Pass several stocks at once, as in `get_financials(["삼성전자", "000660"], ...)`: the company list is downloaded once and each year takes a single DART call. `get_dividends` returns dividend history. The [notebook](examples/quickstart.ipynb) is saved with its outputs.
 
 **Async app**
 
@@ -141,6 +141,7 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 - **Optional numeric fields:** When a source does not provide an item, it stays `None` rather than being invented.
 - **DART `corp_code` cache:** The first call downloads the full mapping once and caches it on the instance for 24 hours, so reuse one scraper across tickers.
 - **Logs and the API key:** DART takes the key as a URL query parameter. This library keeps URLs out of its own logs, but the `httpx` logger prints request URLs at INFO. If you collect logs, lower it with `logging.getLogger("httpx").setLevel(logging.WARNING)`.
+- **CLI output encoding:** When stdout or stderr cannot encode Korean (redirects and pipes on English Windows use cp1252), the CLI switches them to UTF-8, so a file written with `> out.csv` is UTF-8.
 
 ## Configuration
 
