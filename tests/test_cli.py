@@ -10,6 +10,7 @@ import pytest
 from krx_fundamentals_client import cli
 from krx_fundamentals_client.models.schemas import InvestmentRatio, Market
 from krx_fundamentals_client.scrapers.naver import NaverScraper
+from tests.dart_fakes import batch_from
 
 
 def _ratio(**kw) -> InvestmentRatio:
@@ -277,6 +278,7 @@ def fake_dart(monkeypatch):
         return None if year == date.today().year - 2 else _fs(year, ticker=ticker)
 
     inst.fetch_financials = fetch_financials
+    inst.fetch_financials_batch = batch_from(inst)
     inst.load_corp_codes = AsyncMock(return_value={"005930": "00126380"})
     inst.close = AsyncMock()
     from krx_fundamentals_client import easy
