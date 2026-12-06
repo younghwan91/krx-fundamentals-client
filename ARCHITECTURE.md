@@ -55,7 +55,7 @@ cli.main ─ argparse ─ stdout_needs_ascii()
 ### CLI 재무제표 (`krx-fundamentals 삼성전자 --financials N`)
 
 ```text
-cli.main ─ _years_arg (1~10) ─ os.environ["DART_API_KEY"] (없으면 안내 후 2, --sort 와 같이 쓰면 argparse 오류)
+cli.main ─ _years_arg (MIN~MAX_FINANCIAL_YEARS, 1~10) ─ CliSettings.from_env().dart_api_key (없으면 안내 후 2, --sort 와 같이 쓰면 argparse 오류)
   └ asyncio.run(run_financials)
       ├ NaverScraper ─ easy.resolve_ticker (StockNotFoundError → stderr, 그 종목 건너뜀)
       ├ easy.open_dart(api_key) ─ DartScraper.load_corp_codes   (DartKeyError·DartQuotaExceededError → 1)
@@ -92,7 +92,7 @@ get_financials ─ _as_years ─ _run(_dart_by_year(stock, years, api_key, fetch
 호출자 ─ DartScraper(api_key) ─ fetch_company | fetch_financials | fetch_financials_batch
        │                        | fetch_shares_outstanding | fetch_dividends | fetch_shareholders | fetch_executives
        ├ NaverScraper() ─ fetch_stock_info | fetch_batch | search
-       ├ NaverConsensusScraper() ─ fetch_consensus | fetch_estimate  (튜플, 원소마다 None 가능)
+       ├ NaverConsensusScraper() ─ fetch_consensus | fetch_estimate  (ConsensusSnapshot·EpsEstimate NamedTuple, 원소마다 None 가능)
        ├ KrxScraper() ─ fetch_investment_ratios | fetch_market_cap | fetch_listed_shares | fetch_sectors
        │                → KrxBlockedError
        └ 결과 list[InvestmentRatio] ─ screen_stocks / rank_stocks (순수 함수) ─ to_dataframe
@@ -104,14 +104,15 @@ get_financials ─ _as_years ─ _run(_dart_by_year(stock, years, api_key, fetch
 ### import 관계 (패키지 안, 순환 없음)
 
 ```text
-__init__ ──► easy, frame, screening, models.schemas, scrapers.{base,dart,krx,naver}
+__init__ ──► config, easy, frame, screening, models.schemas, scrapers.{base,dart,krx,naver}
 cli      ──► easy, models.schemas, scrapers.dart (DartQuotaExceededError), scrapers.naver
 easy     ──► models.schemas, scrapers.dart, scrapers.naver
 screening ─► models.schemas
 frame    ──► pydantic  (pandas 는 to_dataframe 안에서만 import)
-scrapers.dart | naver | krx ──► scrapers.base, models.schemas
-scrapers.base ──► httpx
+scrapers.dart | naver | krx ──► config, scrapers.base, models.schemas
+scrapers.base ──► httpx, config
 models.schemas ──► pydantic
+config   ──► (표준 라이브러리만. 패키지 안 모듈을 import 하지 않는다)
 ```
 
 `models/__init__.py`·`scrapers/__init__.py` 는 비어 있다. 외부 런타임 의존은 `httpx`·`pydantic` 이고, 표준 라이브러리
@@ -153,10 +154,10 @@ fetch_dividends: alotMatter.json(reprt_code 11011) ─ _parse_dividend_rows ─ 
 ```text
 NaverScraper.fetch_stock_info ─ fetch(/stock/{t}/basic) + fetch(/stock/{t}/integration)
   ─ _detect_market ─ parse_total_infos ─ parse_unit_number | parse_krw_eok(억원) ─ InvestmentRatio
-NaverScraper.search ─ fetch(ac.stock.naver.com/ac) ─ nationCode == "KOR" 만 → [(code, name, Market|None)]
+NaverScraper.search ─ fetch(NAVER_SEARCH_URL) ─ nationCode == "KOR" 만 → [SearchHit(code, name, Market|None)]
 NaverConsensusScraper.fetch_consensus ─ /integration ─ parse_consensus
 NaverConsensusScraper.fetch_estimate  ─ /finance/annual ─ parse_estimate
-KrxScraper.fetch_* ─ _fetch_stat_csv ─ _get_otp (POST) ─ _download_csv (POST) ─ _decode_csv ─ _parse_csv_rows
+KrxScraper.fetch_* ─ _fetch_stat_csv ─ _get_otp (POST) ─ _download_csv (POST) ─ _decode_csv ─ _parse_csv_rows → _CsvTable(headers, rows)
 ```
 
 ## 4. 외부 의존 명세
@@ -172,15 +173,38 @@ KrxScraper.fetch_* ─ _fetch_stat_csv ─ _get_otp (POST) ─ _download_csv (PO
 
 DART `reprt_code`: 사업 `11011`, 반기 `11012`, 1분기 `11013`, 3분기 `11014` (`REPORT_CODE`).
 
+### 설정 (`config.py`)
+
+설정 기본값의 출처는 `krx_fundamentals_client/config.py` 하나다. 이 모듈은 상수와 frozen dataclass 뿐이고
+패키지의 다른 모듈을 import 하지 않으며 환경변수를 읽지 않는다. 설계 근거는
+[docs/superpowers/specs/2026-12-07-typed-configs-and-schemas-design.md](docs/superpowers/specs/2026-12-07-typed-configs-and-schemas-design.md).
+
+| 이름 | 종류 | 쓰는 곳 |
+|---|---|---|
+| `HttpConfig(min_delay, max_delay, timeout=15.0, max_retries=3)` | frozen dataclass, 만들 때 범위 검사(`ValueError`) | 스크레이퍼 생성자 `http=`, `BaseScraper.http_config` |
+| `DEFAULT_HTTP`·`DART_HTTP`·`NAVER_HTTP`·`KRX_HTTP` | `HttpConfig` 상수 | 각 스크레이퍼 클래스 속성의 값 |
+| `DART_BASE_URL`·`NAVER_BASE_URL`·`NAVER_SEARCH_URL`·`KRX_BASE_URL`·`KRX_OTP_URL`·`KRX_DOWNLOAD_URL`·`KRX_REFERER` | `str` 상수 | `base_url` 클래스 속성, `NaverScraper.search`, `krx.OTP_URL`·`DOWNLOAD_URL`·`REFERER`(별칭) |
+| `DartLimits`·`DART_LIMITS` | frozen dataclass·상수 | `dart.CORP_MAP_TTL`(1일)·`CORP_MAP_RETRY_AFTER`(5분)·`MULTI_BATCH_SIZE`(100) 별칭 |
+
+CLI 만 환경변수를 읽는다. `cli.CliSettings.from_env(environ=None)` 가 `DART_API_KEY` 를 읽어 앞뒤 공백을 지운다.
+`--financials` 범위는 `cli.MIN_FINANCIAL_YEARS`·`MAX_FINANCIAL_YEARS`(1·10)다.
+
+DART·KRX 프로토콜 표(`REPORT_CODE`·`ACCOUNT_MAP`·`CORP_CLS_TO_MARKET`·`MARKET_CODE`·`QUOTA_EXHAUSTED_STATUS`·
+`RETRYABLE_4XX`)는 설정이 아니어서 쓰는 모듈에 그대로 있다.
+
 ### 요청 속도·재시도 (클래스 속성, 인스턴스에서 덮어쓸 수 있다)
 
-| 클래스 | `min_delay` | `max_delay` | `timeout` | `max_retries` |
-|---|---|---|---|---|
-| `BaseScraper`(기본값) | 0.5 | 2.0 | 15.0 | 3 |
-| `DartScraper` | 0.3 | 1.0 | 15.0 | 3 |
-| `NaverScraper` | 0.3 | 1.0 | 15.0 | 3 |
-| `NaverConsensusScraper` | 0.3 | 1.0 | 15.0 | 3 |
-| `KrxScraper` | 1.0 | 3.0 | 30.0 | 3 |
+| 클래스 | `min_delay` | `max_delay` | `timeout` | `max_retries` | 값의 출처 |
+|---|---|---|---|---|---|
+| `BaseScraper`(기본값) | 0.5 | 2.0 | 15.0 | 3 | `DEFAULT_HTTP` |
+| `DartScraper` | 0.3 | 1.0 | 15.0 | 3 | `DART_HTTP` |
+| `NaverScraper` | 0.3 | 1.0 | 15.0 | 3 | `NAVER_HTTP` |
+| `NaverConsensusScraper` | 0.3 | 1.0 | 15.0 | 3 | `NAVER_HTTP` |
+| `KrxScraper` | 1.0 | 3.0 | 30.0 | 3 | `KRX_HTTP` |
+
+인스턴스별로 바꾸는 방법은 둘이다. 생성자에 `http=HttpConfig(...)`(키워드 전용, `DartScraper(api_key, http=...)`)를
+넘기면 네 값을 인스턴스 속성으로 덮어쓴다. 만든 뒤 속성을 직접 바꿔도 된다(`naver.min_delay = 0.1`). 어느 쪽이든
+클래스 기본값은 그대로고, `scraper.http_config` 가 지금 적용값을 `HttpConfig` 로 돌려준다.
 
 요청마다 앞에 `uniform(min_delay, max_delay)` 초를 쉬고, 실패하면 `2**attempt + random()` 초(약 2·4·8초)를 쉰다.
 CLI 투자지표 경로만 `NaverScraper` 인스턴스 지연을 0.1~0.3초로 줄인다. 요청은 순차이며 동시성 제한 장치는 없다.
@@ -197,7 +221,7 @@ CLI 투자지표 경로만 `NaverScraper` 인스턴스 지연을 0.1~0.3초로 �
 
 | 변수 | 읽는 곳 |
 |---|---|
-| `DART_API_KEY` | `cli.py`(`--financials` 일 때만), `examples/_display.py`(`require_dart_api_key`), `scripts/make_hero.py` |
+| `DART_API_KEY` | `cli.py`(`--financials` 일 때만, `CliSettings.from_env`), `examples/_display.py`(`require_dart_api_key`), `scripts/make_hero.py` |
 | (없음) | 라이브러리 모듈(`easy`·`scrapers`·`frame`·`screening`)은 환경변수를 읽지 않는다. 키는 `DartScraper(api_key=...)`·`api_key=` 인자로만 받는다 |
 | `GITHUB_REF_NAME` | `publish.yml` 태그·버전 대조 |
 | `ALLOWED_EMAILS`·`OWNER_NAME` | `commit-identity.yml` 커밋 신원 검사 |
@@ -225,6 +249,8 @@ CLI 투자지표 경로만 `NaverScraper` 인스턴스 지연을 0.1~0.3초로 �
 | `KrxBlockedError` | `scrapers.krx` | KRX 차단 |
 | `Company`·`FinancialStatement`·`SharesOutstanding`·`InvestmentRatio`·`Dividend`·`Shareholder`·`Executive`·`SectorOverview` | `models.schemas` | 결과 모델 |
 | `Market`·`ReportType`·`RankingMetric` | `models.schemas` | `StrEnum` (`kospi`·`annual`·`per` 등 소문자 값) |
+| `SearchHit`·`ConsensusSnapshot`·`EpsEstimate` | `models.schemas` | `NamedTuple` 결과 (`search` 원소, `fetch_consensus`, `fetch_estimate`). 예전 튜플처럼 풀어 쓴다 |
+| `HttpConfig` | `config` | 스크레이퍼별 지연·타임아웃·재시도 설정 (`http=`) |
 
 `RankingMetric.REVENUE`·`NET_INCOME` 은 `InvestmentRatio` 에 필드가 없어 `rank_stocks` 에서 `market_cap` 으로 대체된다.
 진입점 스크립트는 `krx-fundamentals`·`krx-fundamentals-client` 둘 다 `krx_fundamentals_client.cli:main` 이다.

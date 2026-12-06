@@ -300,6 +300,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 | 항목 | 기본값 | 설명 |
 |---|---|---|
 | `DartScraper(api_key=...)` | (필수) | [opendart.fss.or.kr](https://opendart.fss.or.kr)에서 무료로 받는 키입니다. `get_financials`·`get_dividends`는 `api_key=` 인자로 받습니다. |
+| `http=HttpConfig(...)` | 소스별 기본값 | 아래 네 값을 한 번에 넘깁니다. 예: `DartScraper(api_key=..., http=HttpConfig(0.5, 1.5, timeout=20.0))`. 그 인스턴스에만 적용되고, 범위를 벗어난 값은 만들 때 `ValueError`가 납니다. 지금 적용값은 `scraper.http_config`로 봅니다. |
 | `min_delay` / `max_delay` (초) | DART·네이버 `0.3` / `1.0`, KRX `1.0` / `3.0` | 요청마다 이 범위에서 무작위로 쉽니다. 인스턴스에서 바꿀 수 있습니다(예: `naver.min_delay = 0.1`). |
 | `timeout` (초) | DART·네이버 `15.0`, KRX `30.0` | 요청 하나의 제한 시간입니다. |
 | `max_retries` | `3` | 5xx·408·429 응답이나 연결 실패 시 시도 횟수입니다. 시도 사이에 약 2초, 4초를 기다립니다. 그 밖의 4xx는 다시 보내지 않습니다. |

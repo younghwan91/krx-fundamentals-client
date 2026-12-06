@@ -19,8 +19,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
+from krx_fundamentals_client.config import DART_BASE_URL, DART_HTTP, DART_LIMITS, HttpConfig
 from krx_fundamentals_client.models.schemas import (
     Company,
     Dividend,
@@ -43,11 +44,11 @@ logger = logging.getLogger(__name__)
 #: DART 응답 status. 일한도 소진 시 이 값이 온다.
 QUOTA_EXHAUSTED_STATUS = "020"
 
-#: corpCode 매핑을 다시 받는 주기.
-CORP_MAP_TTL = timedelta(days=1)
+#: corpCode 매핑을 다시 받는 주기. 값의 출처는 ``config.DART_LIMITS`` 다.
+CORP_MAP_TTL: timedelta = DART_LIMITS.corp_map_ttl
 #: corpCode 다운로드가 실패한 뒤 다시 시도하기까지의 간격.
-#: 종목마다 수 MB ZIP 을 다시 받지 않게 한다.
-CORP_MAP_RETRY_AFTER = timedelta(minutes=5)
+#: 종목마다 수 MB ZIP 을 다시 받지 않게 한다. 값의 출처는 ``config.DART_LIMITS`` 다.
+CORP_MAP_RETRY_AFTER: timedelta = DART_LIMITS.corp_map_retry_after
 
 
 class DartQuotaExceededError(Exception):
@@ -95,8 +96,8 @@ SHARES_REPORT_FALLBACK: tuple[ReportType, ...] = (
 )
 
 #: fnlttMultiAcnt 1회 호출당 종목 상한 — 초과 시 status=021
-#: ("조회 가능한 회사 개수 초과")를 돌려준다.
-MULTI_BATCH_SIZE = 100
+#: ("조회 가능한 회사 개수 초과")를 돌려준다. 값의 출처는 ``config.DART_LIMITS`` 다.
+MULTI_BATCH_SIZE: int = DART_LIMITS.multi_batch_size
 
 
 #: 전년동기 절대값(frmtrm_amount)과 YoY(%)를 함께 채우는 손익계산서 항목.
@@ -249,9 +250,23 @@ _SHARES_LABEL_EXCLUDE = ("합계", "비고", "우선", "종류", "기타", "의�
 _SHARES_LABEL_COMMON = ("보통주", "의결권있는주식")
 
 
+class _SharesRow(NamedTuple):
+    """``_parse_shares_outstanding`` 이 고른 보통주 행. 튜플처럼 풀어 쓸 수 있다.
+
+    Attributes:
+        shares: 발행주식총수(``istc_totqy``). 0 보다 크다.
+        stlm_dt: 기준일(``stlm_dt``, 앞뒤 공백 제거).
+        rcept_no: 공시 접수번호(``rcept_no``, 앞뒤 공백 제거). 앞 8자리가 접수일이다.
+    """
+
+    shares: int
+    stlm_dt: str
+    rcept_no: str
+
+
 def _parse_shares_outstanding(
     rows: list[dict[str, Any]], context: str = "",
-) -> tuple[int, str, str] | None:
+) -> _SharesRow | None:
     """stockTotqySttus 응답의 ``list``에서 보통주 발행주식총수 행을 찾는다.
 
     ``se``(구분) 표기가 회사마다 다르다 — ``se == "보통주"`` 만 받던 때는
@@ -273,7 +288,7 @@ def _parse_shares_outstanding(
         context: 경고 로그에 붙일 호출 맥락. 비면 ``"shares_outstanding"`` 을 쓴다.
 
     Returns:
-        ``(istc_totqy, stlm_dt, rcept_no)`` 튜플(문자열은 앞뒤 공백 제거).
+        ``_SharesRow(istc_totqy, stlm_dt, rcept_no)``(문자열은 앞뒤 공백 제거).
         보통주 행이 없거나, 후보가 둘 이상이거나, 모르는 라벨이 있거나,
         ``istc_totqy`` 가 0 이하·파싱 불가면 None.
     """
@@ -299,7 +314,11 @@ def _parse_shares_outstanding(
     istc_totqy = parse_int(row.get("istc_totqy"), default=0)
     if istc_totqy <= 0:
         return None
-    return istc_totqy, (row.get("stlm_dt") or "").strip(), (row.get("rcept_no") or "").strip()
+    return _SharesRow(
+        shares=istc_totqy,
+        stlm_dt=(row.get("stlm_dt") or "").strip(),
+        rcept_no=(row.get("rcept_no") or "").strip(),
+    )
 
 
 class DartScraper(BaseScraper):
@@ -312,25 +331,29 @@ class DartScraper(BaseScraper):
 
     Attributes:
         source: 스크레이퍼 식별자(``"dart"``).
-        base_url: DART OpenAPI 기본 URL.
-        min_delay: 요청 사이 최소 대기(초).
-        max_delay: 요청 사이 최대 대기(초).
+        base_url: DART OpenAPI 기본 URL(``config.DART_BASE_URL``).
+        min_delay: 요청 사이 최소 대기(초, ``config.DART_HTTP``).
+        max_delay: 요청 사이 최대 대기(초, ``config.DART_HTTP``).
         api_key: DART API 인증키. 비어 있으면 모든 조회가 빈 값을 돌려준다.
     """
 
     source: str = "dart"
-    base_url: str = "https://opendart.fss.or.kr/api"
-    min_delay: float = 0.3
-    max_delay: float = 1.0
+    base_url: str = DART_BASE_URL
+    min_delay: float = DART_HTTP.min_delay
+    max_delay: float = DART_HTTP.max_delay
+    timeout: float = DART_HTTP.timeout
+    max_retries: int = DART_HTTP.max_retries
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, *, http: HttpConfig | None = None) -> None:
         """스크레이퍼를 만든다. 네트워크 호출은 하지 않는다.
 
         Args:
             api_key: DART API 인증키(``crtfc_key``). 라이브러리는 환경변수를 읽지
                 않으므로 호출자가 넘긴다.
+            http: 이 인스턴스에만 쓸 속도·타임아웃·재시도 설정. None 이면 클래스
+                기본값(``config.DART_HTTP``)을 쓴다.
         """
-        super().__init__()
+        super().__init__(http=http)
         self.api_key = api_key
         self._corp_map: dict[str, str] = {}
         self._corp_map_loaded_at: datetime | None = None

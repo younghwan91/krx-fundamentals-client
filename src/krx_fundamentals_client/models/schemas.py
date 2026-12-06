@@ -1,12 +1,15 @@
-"""스크레이퍼가 돌려주는 Pydantic 모델과 열거형.
+"""스크레이퍼가 돌려주는 Pydantic 모델·열거형·결과 튜플.
 
 필드 이름·타입·기본값은 공개 API 다. 하위 소비자가 그대로 쓰므로 바꾸지 않는다.
+예전에 이름 없는 튜플로 돌려주던 결과(검색·컨센서스·추정 EPS)는 ``NamedTuple`` 이라
+예전처럼 풀어 쓰거나(``a, b, c = ...``) 튜플과 비교할 수 있다.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -350,3 +353,58 @@ class SectorOverview(BaseModel):
     avg_per: float | None = None
     avg_pbr: float | None = None
     avg_dividend_yield: float | None = None
+
+
+# --- 조회 결과 튜플 ---
+# 예전 반환값(이름 없는 튜플)과 호환되도록 NamedTuple 로 둔다. 필드 순서가 곧 공개 API 다.
+
+
+class SearchHit(NamedTuple):
+    """``NaverScraper.search`` 결과 한 건.
+
+    튜플이라 ``code, name, market = hit`` 처럼 풀어 쓸 수 있다.
+
+    Attributes:
+        code: 종목코드 (6자리).
+        name: 종목명. 네이버가 주지 않으면 빈 문자열.
+        market: 상장 시장. 알 수 없으면 ``None``.
+    """
+
+    code: str
+    name: str
+    market: Market | None
+
+
+class ConsensusSnapshot(NamedTuple):
+    """``NaverConsensusScraper.fetch_consensus`` 가 돌려주는 애널리스트 컨센서스.
+
+    튜플이라 ``target, recomm, base_date = snapshot`` 처럼 풀어 쓸 수 있다.
+    커버리지가 없거나 요청이 실패하면 세 값이 모두 ``None`` 이다.
+
+    Attributes:
+        target_price_mean: 목표주가 평균 (원, 네이버 ``priceTargetMean``).
+        recommendation_mean: 투자의견 평균 점수 (네이버 ``recommMean``).
+        base_date: 컨센서스 기준일 (네이버 ``createDate`` 문자열 그대로).
+    """
+
+    target_price_mean: float | None
+    recommendation_mean: float | None
+    base_date: str | None
+
+
+class EpsEstimate(NamedTuple):
+    """``NaverConsensusScraper.fetch_estimate`` 가 돌려주는 추정 EPS.
+
+    튜플이라 ``fwd_eps, prev_eps, year = estimate`` 처럼 풀어 쓸 수 있다.
+    추정 컬럼이 없거나 요청이 실패하면 세 값이 모두 ``None``, EPS 행만 없으면
+    ``estimate_year`` 만 채워진다.
+
+    Attributes:
+        fwd_eps: 추정연도의 컨센서스 EPS (원).
+        prev_eps: 추정연도 바로 전 해의 실적 EPS (원).
+        estimate_year: 추정연도 (네이버 ``trTitleList`` 의 ``key`` 앞 4자리).
+    """
+
+    fwd_eps: float | None
+    prev_eps: float | None
+    estimate_year: int | None

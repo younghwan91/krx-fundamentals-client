@@ -15,8 +15,10 @@ import json
 import os
 import sys
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
@@ -32,10 +34,45 @@ from krx_fundamentals_client.models.schemas import FinancialStatement, Investmen
 from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError
 from krx_fundamentals_client.scrapers.naver import NaverScraper
 
+#: 52주 위치 막대의 칸 수.
 _BAR_WIDTH = 10
 # 기본 막대·구분선 글자와, 이를 못 쓰는 출력(Windows cp949 콘솔·리다이렉트)용 ASCII 대체
 _BLOCKS = ("█", "░", "─")
 _ASCII = ("#", "-", "-")
+
+#: ``--financials N`` 의 허용 범위. 종목마다 연도 수만큼 DART 를 부르므로
+#: 일일 호출 한도를 생각해 위를 막는다.
+MIN_FINANCIAL_YEARS = 1
+MAX_FINANCIAL_YEARS = 10
+
+#: ``--financials`` 가 DART 키를 읽는 환경변수 이름. 라이브러리가 아니라 CLI 만 읽는다.
+DART_API_KEY_ENV = "DART_API_KEY"
+
+
+@dataclass(frozen=True)
+class CliSettings:
+    """CLI 가 환경변수에서 읽는 설정.
+
+    환경변수는 CLI 만 읽는다. 라이브러리(``easy``·``scrapers``)는 읽지 않는다.
+
+    Attributes:
+        dart_api_key: ``DART_API_KEY`` 값(앞뒤 공백 제거). 없으면 빈 문자열.
+    """
+
+    dart_api_key: str
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> CliSettings:
+        """환경변수에서 설정을 읽는다.
+
+        Args:
+            environ: 읽을 환경변수 매핑. None 이면 ``os.environ`` (테스트는 dict 를 넘긴다).
+
+        Returns:
+            읽은 설정. 변수가 없으면 해당 값은 빈 문자열.
+        """
+        env: Mapping[str, str] = os.environ if environ is None else environ
+        return cls(dart_api_key=env.get(DART_API_KEY_ENV, "").strip())
 
 
 def display_width(text: str) -> int:
@@ -163,12 +200,24 @@ def render_table(ratios: Sequence[InvestmentRatio], ascii_only: bool = False) ->
     return "\n".join([line(header), line(sub), rule, *(line(row) for row in body)])
 
 
-# --sort 값 → (InvestmentRatio 필드, 내림차순 여부). 싼 것(PER·PBR)은 오름차순, 큰 것은 내림차순.
-SORT_KEYS: dict[str, tuple[str, bool]] = {
-    "per": ("per", False),
-    "pbr": ("pbr", False),
-    "dividend": ("dividend_yield", True),
-    "cap": ("market_cap", True),
+class SortKey(NamedTuple):
+    """``--sort`` 값 하나가 정하는 정렬 방법. 튜플 ``(attr, descending)`` 과 같다.
+
+    Attributes:
+        attr: 정렬에 쓸 ``InvestmentRatio`` 필드 이름.
+        descending: True 면 큰 값부터(내림차순), False 면 작은 값부터.
+    """
+
+    attr: str
+    descending: bool
+
+
+# --sort 값 → 정렬 방법. 싼 것(PER·PBR)은 오름차순, 큰 것은 내림차순.
+SORT_KEYS: dict[str, SortKey] = {
+    "per": SortKey("per", descending=False),
+    "pbr": SortKey("pbr", descending=False),
+    "dividend": SortKey("dividend_yield", descending=True),
+    "cap": SortKey("market_cap", descending=True),
 }
 
 
@@ -182,9 +231,10 @@ def sort_ratios(ratios: Sequence[InvestmentRatio], key: str) -> list[InvestmentR
     Returns:
         정렬한 새 리스트. 값이 없는 종목은 입력 순서대로 뒤에 붙는다.
     """
-    attr, desc = SORT_KEYS[key]
+    sort_key = SORT_KEYS[key]
+    attr = sort_key.attr
     known = [r for r in ratios if getattr(r, attr) is not None]
-    known.sort(key=lambda r: getattr(r, attr), reverse=desc)
+    known.sort(key=lambda r: getattr(r, attr), reverse=sort_key.descending)
     return known + [r for r in ratios if getattr(r, attr) is None]
 
 
@@ -458,7 +508,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--financials",
         type=_years_arg,
         metavar="N",
-        help="투자지표 대신 DART 재무제표 최근 N개 사업연도(1~10). 환경변수 DART_API_KEY 필요",
+        help=(
+            "투자지표 대신 DART 재무제표 최근 N개 사업연도"
+            f"({MIN_FINANCIAL_YEARS}~{MAX_FINANCIAL_YEARS}). 환경변수 {DART_API_KEY_ENV} 필요"
+        ),
     )
     args = parser.parse_args(argv)
     fmt = "json" if args.json else "csv" if args.csv else "table"
@@ -467,7 +520,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return asyncio.run(run(args.stocks, fmt, args.sort, ascii_only=ascii_only))
     if args.sort:
         parser.error("--sort 는 --financials 와 함께 쓸 수 없습니다")
-    api_key = os.environ.get("DART_API_KEY", "").strip()
+    api_key = CliSettings.from_env().dart_api_key
     if not api_key:
         print(
             "--financials 에는 DART API 키가 필요합니다.\n"
@@ -480,7 +533,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _years_arg(text: str) -> int:
-    """``--financials`` 값을 1~10 사이 정수로 읽는다.
+    """``--financials`` 값을 ``MIN_FINANCIAL_YEARS``~``MAX_FINANCIAL_YEARS`` 사이 정수로 읽는다.
 
     Args:
         text: 명령행에 준 문자열.
@@ -495,8 +548,10 @@ def _years_arg(text: str) -> int:
         n = int(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"정수가 아닙니다: {text!r}") from None
-    if not 1 <= n <= 10:
-        raise argparse.ArgumentTypeError("1~10 사이로 주세요 (DART 일일 호출 한도)")
+    if not MIN_FINANCIAL_YEARS <= n <= MAX_FINANCIAL_YEARS:
+        raise argparse.ArgumentTypeError(
+            f"{MIN_FINANCIAL_YEARS}~{MAX_FINANCIAL_YEARS} 사이로 주세요 (DART 일일 호출 한도)"
+        )
     return n
 
 
