@@ -177,6 +177,7 @@ CLI (`krx-fundamentals`) options:
 | [docs/krx-blocked.md](docs/krx-blocked.md) | Code walkthrough of the KRX block (Korean) |
 | [`examples/`](examples/) | Basic usage, screening, portfolio examples |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Data flow, call graph, external API and environment spec (Korean) |
+| [ROADMAP.md](ROADMAP.md) | Remaining work, extension plans and prioritized issues (Korean) |
 
 ## Project layout
 
