@@ -163,3 +163,11 @@ def test_get_dividends_bad_key_raises(naver, dart):
     dart.load_corp_codes.return_value = {}
     with pytest.raises(easy.DartKeyError):
         easy.get_dividends("005930", 2023, api_key="wrong")
+
+
+def test_get_financials_empty_stock_list_skips_dart(naver, dart):
+    # 종목이 없으면 corpCode(수십 MB)를 받지 않는다 — 빈 키는 그래도 먼저 알린다
+    assert easy.get_financials([], 2023, api_key="k") == []
+    assert dart.keys == []
+    with pytest.raises(easy.DartKeyError):
+        easy.get_financials([], 2023, api_key="")
