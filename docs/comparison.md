@@ -17,7 +17,7 @@
 | 애널리스트 컨센서스(목표주가·추정 EPS) | ✅ 네이버 | ❌ | ❌ | ❌ |
 | 시세 이력(OHLCV) | ❌ | ❌ | ✅ (로그인 없이 받아짐) | ✅ |
 | 전 종목 목록·시가총액 | ❌ (KRX 경로 막힘) | 기업 목록(corpCode.xml)만 | KRX 로그인 필요 | ✅ `StockListing('KRX')` |
-| 반환 형태 | Pydantic 모델, `async` | dict | pandas DataFrame, 동기 | pandas DataFrame, 동기 |
+| 반환 형태 | Pydantic 모델, `async` + 동기 헬퍼, `to_dataframe`(2026-12 추가) | dict | pandas DataFrame, 동기 | pandas DataFrame, 동기 |
 | 필요한 것 | DART API 키(무료) | DART API 키(무료) | KRX 계정(`KRX_ID`·`KRX_PW`) | 없음 |
 
 요약하면 이 라이브러리는 **재무제표·배당·주주 같은 공시 숫자와 투자지표를 한 스키마로** 받는 쪽이고,
@@ -66,4 +66,4 @@ OpenDART 는 원본이다. 이 라이브러리의 `DartScraper` 도 결국 같�
 - 시세 이력과 전 종목 목록은 없다. KRX 벌크 경로(`KrxScraper`)는 KRX 가 막아 `KrxBlockedError` 를 낸다([krx-blocked.md](krx-blocked.md)).
 - 네이버 투자지표는 ROE·부채비율 같은 재무비율을 주지 않아 `None` 이다. 재무비율이 필요하면 DART 재무제표로 직접 계산한다.
 - DART 재무제표는 주요 계정 6개와 전년 대비 증감만 담는다.
-- `async` 전용이다. 동기 코드에서는 `asyncio.run(...)` 으로 감싼다.
+- 스크레이퍼는 `async` 다. 동기 헬퍼(`get_ratios`·`get_financials`·`get_dividends`)는 호출마다 연결을 새로 열어, 많은 종목을 반복 조회할 때는 스크레이퍼를 직접 쓰는 편이 빠르다.
