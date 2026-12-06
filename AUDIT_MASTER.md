@@ -487,6 +487,8 @@ quant-airflow 가 `.scrape()` 를 안 쓰는지 확인한 뒤 `DeprecationWarnin
 
 ## 5. 패치 로드맵
 
+H1·H2·H3 은 `fix/audit-critical-high` 에서 고쳤다(회귀 테스트: `tests/test_dart_corp_map.py`, `tests/test_edge_base.py`).
+
 | 순서 | 묶음 | 항목 | 비고 |
 |---|---|---|---|
 | 1 | `fix/audit-critical-high` | H1, H2, H3 | quant-airflow 가 쓰는 시그니처 불변. 4xx 가 빨리 실패하는 것만 동작 차이 |

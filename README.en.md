@@ -143,6 +143,7 @@ Running this prints the company name, CEO, and annual revenue and operating inco
 - **KRX path blocked (measured 2026-12):** KRX blocks automated downloads, so `KrxScraper` raises `KrxBlockedError`. Use `NaverScraper` for per-ticker price and valuation ratios ([docs/krx-blocked.md](docs/krx-blocked.md)).
 - **Optional numeric fields:** When a source does not provide an item, it stays `None` rather than being invented.
 - **DART `corp_code` cache:** The first call downloads the full mapping once and caches it on the instance for 24 hours, so reuse one scraper across tickers.
+- **Logs and the API key:** DART takes the key as a URL query parameter. This library keeps URLs out of its own logs, but the `httpx` logger prints request URLs at INFO. If you collect logs, lower it with `logging.getLogger("httpx").setLevel(logging.WARNING)`.
 
 ## Configuration
 
@@ -153,7 +154,7 @@ The library reads no environment variables. Pass the key and tune request pacing
 | `DartScraper(api_key=...)` | (required) | Free key from [opendart.fss.or.kr](https://opendart.fss.or.kr). `get_financials` and `get_dividends` take it as `api_key=`. |
 | `min_delay` / `max_delay` (seconds) | DART, Naver `0.3` / `1.0`; KRX `1.0` / `3.0` | Each request waits a random time in this range. Change it on the instance, e.g. `naver.min_delay = 0.1`. |
 | `timeout` (seconds) | DART, Naver `15.0`; KRX `30.0` | Time limit for one request. |
-| `max_retries` | `3` | Attempts on an HTTP error or connection failure, about 2 s and then 4 s apart. |
+| `max_retries` | `3` | Attempts on a 5xx, 408 or 429 response or a connection failure, about 2 s and then 4 s apart. Other 4xx responses are not retried. |
 | `[pandas]` extra | not installed | Needed only for `to_dataframe`: `pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"` |
 
 CLI (`krx-fundamentals`) options:

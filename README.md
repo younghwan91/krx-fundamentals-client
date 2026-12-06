@@ -291,6 +291,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 - **KRX 경로 차단(2026-12 실측):** KRX가 자동 수집을 막아 `KrxScraper`는 `KrxBlockedError`를 냅니다. 시세·PER·PBR 같은 종목별 투자지표는 `NaverScraper`를 사용하세요([docs/krx-blocked.md](docs/krx-blocked.md)).
 - **누락 수치 처리:** 소스가 항목을 주지 않으면 값을 지어내지 않고 `None`으로 비워 둡니다.
 - **DART `corp_code` 캐시:** 첫 호출에서 전체 매핑을 내려받아 인스턴스에 24시간 캐시하므로 여러 종목을 조회할 때는 인스턴스를 재사용하세요.
+- **로그와 API 키:** DART는 키를 URL 쿼리로 받습니다. 이 라이브러리의 로그에는 URL을 남기지 않지만, `httpx` 로거는 INFO 수준에서 요청 URL을 그대로 찍습니다. 로그를 모으는 환경이라면 `logging.getLogger("httpx").setLevel(logging.WARNING)`으로 낮추세요.
 
 ## 설정
 
@@ -301,7 +302,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 | `DartScraper(api_key=...)` | (필수) | [opendart.fss.or.kr](https://opendart.fss.or.kr)에서 무료로 받는 키입니다. `get_financials`·`get_dividends`는 `api_key=` 인자로 받습니다. |
 | `min_delay` / `max_delay` (초) | DART·네이버 `0.3` / `1.0`, KRX `1.0` / `3.0` | 요청마다 이 범위에서 무작위로 쉽니다. 인스턴스에서 바꿀 수 있습니다(예: `naver.min_delay = 0.1`). |
 | `timeout` (초) | DART·네이버 `15.0`, KRX `30.0` | 요청 하나의 제한 시간입니다. |
-| `max_retries` | `3` | HTTP 오류·연결 실패 시 시도 횟수입니다. 시도 사이에 약 2초, 4초를 기다립니다. |
+| `max_retries` | `3` | 5xx·408·429 응답이나 연결 실패 시 시도 횟수입니다. 시도 사이에 약 2초, 4초를 기다립니다. 그 밖의 4xx는 다시 보내지 않습니다. |
 | `[pandas]` extra | 설치 안 함 | `to_dataframe`을 쓸 때만 필요합니다: `pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"` |
 
 CLI(`krx-fundamentals`) 옵션은 다음과 같습니다.

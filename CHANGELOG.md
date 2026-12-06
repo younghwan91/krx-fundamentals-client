@@ -13,6 +13,9 @@
 - `KrxScraper`: KRX 가 막으면(2026-08 `LOGOUT` OTP, 2026-12 CSV 다운로드 403, OTP·다운로드 단계의 401/403) 빈 결과나 `httpx.HTTPStatusError` 대신 `KrxBlockedError`를 냅니다. `examples/screening.py`는 네이버(`get_ratios`)로 바꿨습니다.
 
 ### 고침
+- DART API 키가 로그에 남지 않습니다. 요청 실패 로그에 URL(쿼리의 `crtfc_key`)과 트레이스백 대신 `HTTP 500`·`ConnectError` 같은 요약만 적습니다.
+- DART `corp_code` 매핑: 다운로드가 실패해도 종목마다 다시 받지 않고 5분 뒤에 다시 시도합니다. 24시간이 지나면 실제로 갱신하고, 동시에 불려도 한 번만 받습니다.
+- 재시도: 408·429 를 뺀 4xx(401·403·404 등)는 다시 보내지 않고, 마지막 시도 뒤에 기다리지 않습니다(잘못된 코드 하나에 약 17초 걸리던 것). `max_retries` 가 1 미만이면 `ValueError`.
 - CLI: 출력 인코딩이 막대 글자(█░)를 못 쓰는 경우(Windows cp949 리다이렉트) `UnicodeEncodeError` 대신 ASCII 막대로 출력합니다.
 - CLI: 음수 금액(영업손실 등)을 `-1조 2,345억`으로 씁니다.
 - CLI: 종목명 일치 판정에서 대소문자를 무시합니다(`sk하이닉스`).
