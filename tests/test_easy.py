@@ -47,6 +47,7 @@ def dart(monkeypatch):
     inst.fetch_dividends = AsyncMock(
         side_effect=lambda t, y: None if y == 2024 else Dividend(ticker=t, year=y)
     )
+    inst.load_corp_codes = AsyncMock(return_value={"005930": "00126380"})
     inst.close = AsyncMock()
     keys: list[str] = []
 
@@ -138,3 +139,25 @@ def test_helpers_exported_at_top_level():
     assert k.get_financials is easy.get_financials
     assert k.get_dividends is easy.get_dividends
     assert k.StockNotFoundError is easy.StockNotFoundError
+
+
+@pytest.mark.parametrize("key", ["", "   "])
+def test_get_financials_empty_key_raises_before_network(naver, dart, key):
+    with pytest.raises(easy.DartKeyError):
+        easy.get_financials("삼성전자", 2023, api_key=key)
+    naver.search.assert_not_called()
+    assert dart.keys == []
+
+
+def test_get_financials_bad_key_raises(naver, dart):
+    # 틀린 키면 DART 가 corp_code 목록을 주지 않는다 — 빈 결과("공시 없음")로 보이면 안 된다
+    dart.load_corp_codes.return_value = {}
+    with pytest.raises(easy.DartKeyError, match="opendart"):
+        easy.get_financials("005930", [2023, 2025], api_key="wrong")
+    dart.close.assert_awaited_once()
+
+
+def test_get_dividends_bad_key_raises(naver, dart):
+    dart.load_corp_codes.return_value = {}
+    with pytest.raises(easy.DartKeyError):
+        easy.get_dividends("005930", 2023, api_key="wrong")

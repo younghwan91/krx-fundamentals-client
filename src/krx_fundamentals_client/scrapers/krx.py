@@ -85,11 +85,18 @@ class KrxScraper(BaseScraper):
 
     async def _get_otp(self, params: dict) -> str:
         """Step 1: request a one-time password token from KRX."""
-        resp = await self.fetch_post(
-            OTP_URL,
-            data=params,
-            headers={"Referer": REFERER},
-        )
+        try:
+            resp = await self.fetch_post(
+                OTP_URL,
+                data=params,
+                headers={"Referer": REFERER},
+            )
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (401, 403):
+                raise KrxBlockedError(
+                    _BLOCKED_HINT.format(why=f"OTP 발급 {e.response.status_code}")
+                ) from e
+            raise
         otp = resp.text.strip()
         if otp == "LOGOUT":
             raise KrxBlockedError(_BLOCKED_HINT.format(why="OTP 응답 LOGOUT"))

@@ -51,6 +51,32 @@ class StockNotFoundError(LookupError):
         super().__init__(msg)
 
 
+class DartKeyError(ValueError):
+    """DART API 키가 비었거나, DART 가 종목 목록(corpCode)을 주지 않았다(틀린 키·네트워크).
+
+    그대로 두면 모든 조회가 "공시 없음"처럼 빈 결과가 되므로 먼저 확인해 알린다.
+    """
+
+
+async def open_dart(api_key: str) -> DartScraper:
+    """키를 확인한 ``DartScraper`` 를 연다. 틀리면 :class:`DartKeyError` (닫고 나서)."""
+    if not api_key or not api_key.strip():
+        raise DartKeyError(
+            "DART API 키가 비어 있습니다 — https://opendart.fss.or.kr 에서 무료로 받으세요."
+        )
+    dart = DartScraper(api_key=api_key.strip())
+    try:
+        if not await dart.load_corp_codes():
+            raise DartKeyError(
+                "DART 에서 종목 목록(corpCode)을 받지 못했습니다 — API 키가 맞는지"
+                "(https://opendart.fss.or.kr), 네트워크가 되는지 확인하세요."
+            )
+    except BaseException:
+        await dart.close()
+        raise
+    return dart
+
+
 def is_ticker(query: str) -> bool:
     """6자리 종목코드(영문 포함, 예: ``0126Z0``)처럼 보이면 True. 대소문자는 가리지 않는다."""
     return bool(_TICKER.match(query.upper()))
@@ -125,12 +151,14 @@ def get_ratios(stocks: str | Sequence[str]) -> list[InvestmentRatio]:
 
 
 async def _dart_by_year(stock: str, years: list[int], api_key: str, fetch) -> list:
+    if not api_key or not api_key.strip():
+        await open_dart(api_key)  # 네트워크 전에 DartKeyError
     naver = NaverScraper()
     try:
         ticker = await resolve_ticker(naver, stock)
     finally:
         await naver.close()
-    dart = DartScraper(api_key=api_key)
+    dart = await open_dart(api_key)
     try:
         found = [await fetch(dart, ticker, y) for y in years]
     finally:
@@ -147,8 +175,8 @@ def get_financials(
 ) -> list[FinancialStatement]:
     """DART 재무제표(연결 우선, 없으면 개별)를 연도별로 받는다. 공시가 없는 해는 빠진다.
 
-    ``api_key`` 는 https://opendart.fss.or.kr 에서 무료로 받는다. 일한도를 다 쓰면
-    ``DartQuotaExceededError``.
+    ``api_key`` 는 https://opendart.fss.or.kr 에서 무료로 받는다. 키가 비었거나 틀리면
+    :class:`DartKeyError`, 일한도를 다 쓰면 ``DartQuotaExceededError``.
     """
     return _run(
         _dart_by_year(

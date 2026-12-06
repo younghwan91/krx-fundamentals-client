@@ -1,6 +1,7 @@
 """krx-fundamentals-client — 국내 기업 펀더멘탈 Python 클라이언트 라이브러리."""
 
 from krx_fundamentals_client.easy import (
+    DartKeyError,
     StockNotFoundError,
     get_dividends,
     get_financials,
@@ -29,6 +30,7 @@ from krx_fundamentals_client.screening import rank_stocks, screen_stocks
 __all__ = [
     "BaseScraper",
     "Company",
+    "DartKeyError",
     "DartQuotaExceededError",
     "DartScraper",
     "Dividend",
