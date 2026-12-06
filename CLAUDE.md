@@ -10,9 +10,13 @@ uv sync --extra dev
 uv run pytest -q                  # ~50 tests, 1초 미만. HTTP 는 pytest-httpx 목
 uv run ruff check src tests       # CI 와 같은 ruff==0.16.2 (핀은 의도 — a53d387)
 uv lock --check                   # uv.lock 은 커밋한다
+uv run --with mypy==1.15.0 mypy   # CI typecheck 잡. 설정은 pyproject [tool.mypy], mypy 는 dev 의존성에 없다
 ```
 
-`ruff format` 은 CI 가 안 돈다. 지금 트리에 돌리면 8개 파일이 바뀐다 — 기능 커밋에 섞지 말고, 하려면 따로 커밋한다.
+`.pre-commit-config.yaml`(ruff --fix·mypy·공백 훅)은 이 머신의 전역 pre-commit 훅이 커밋마다 `uvx pre-commit run` 으로 돌린다
+(`pre-commit install` 은 필요 없다). 로컬 실행을 피해야 할 때는 `SKIP_CI_LOCAL=1 git commit ...` — 신원 검사는 그대로 돈다.
+
+`ruff format` 은 CI 가 안 돈다(pre-commit 에도 ruff-format 훅은 없다). 지금 트리에 돌리면 8개 파일이 바뀐다 — 기능 커밋에 섞지 말고, 하려면 따로 커밋한다.
 
 ## 함정
 
