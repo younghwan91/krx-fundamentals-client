@@ -3,6 +3,7 @@
 ## 다음 버전
 
 ### 추가
+- 모든 스크레이퍼를 `async with DartScraper(api_key=...) as dart:` 처럼 쓸 수 있습니다. 블록을 나가면(예외가 나도) 연결을 닫습니다 (#44).
 - `get_financials` 가 여러 종목을 받습니다(`get_financials(["삼성전자", "000660"], 2023, api_key=...)`). 종목 목록(corpCode)은 한 번만 받고 연도마다 배치 호출 한 번으로 받습니다. CLI `--financials` 도 같은 경로라 3종목×5년이 DART 호출 15회에서 5회로 줄었습니다 (#40).
 - 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`, DART 키가 비었거나 틀리면 빈 결과 대신 `DartKeyError`.
 - `NaverConsensusScraper`를 `krx_fundamentals_client`에서 바로 import 합니다(기존 경로도 그대로).
@@ -20,6 +21,9 @@
 - 서버 시절에 쓰던 `DartScraper.scrape()`·`NaverScraper.scrape()`·`NaverConsensusScraper.scrape()`·`KrxScraper.scrape()`, `BaseScraper.make_id()`, `DartScraper.get_corp_map()` 은 `DeprecationWarning` 을 내고 다음 릴리스에서 사라집니다. 레포 안과 알려진 사용처에서 부르는 곳이 없습니다.
 
 ### 고침
+- `parse_float`·`parse_int` 가 `"nan"`·`"inf"` 를 숫자로 받지 않습니다(`parse_int("nan")` 이 `ValueError` 로 죽던 것) (#43).
+- 종목코드 판정은 숫자로 시작하는 6자리만 코드로 봅니다. `"SAMSNG"` 같은 영문 6자와 끝 개행이 붙은 코드는 이름 검색으로 갑니다 (#43).
+- CLI: 1억 미만 손실이 `-0억` 대신 `0억` 으로 찍힙니다 (#43).
 - DART: 점검 페이지 같은 JSON 아닌 응답이나 재시도 뒤의 요청 실패가 더는 "공시 없음"과 같은 `None` 으로 숨지 않습니다. `on_status` 로 `transport`·`invalid_json` 을 받고, 배치는 그 청크만 건너뜁니다. 발행주식수는 요청이 실패하면 다른 보고서 값으로 넘어가지 않습니다 (#35).
 - DART 일한도가 중간에 떨어져도 받은 결과를 버리지 않습니다. `DartQuotaExceededError.partial` 에 배치·연도별 결과가 남고, CLI `--financials` 는 받은 종목을 출력한 뒤 종료 코드 1 (#36).
 - 최대주주 목록에서 합계 행("계")을 뺍니다 (#38).

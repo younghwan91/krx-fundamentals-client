@@ -129,8 +129,9 @@ def _krw_eok(value: float | None) -> str:
     """
     if value is None:
         return "-"
-    sign = "-" if value < 0 else ""
-    jo, eok = divmod(abs(round(value)), 10_000)
+    rounded = round(value)  # 부호는 반올림 뒤에 정한다 — -0.4억이 "-0억" 이 되지 않게
+    sign = "-" if rounded < 0 else ""
+    jo, eok = divmod(abs(rounded), 10_000)
     if jo and eok:
         return f"{sign}{jo:,}조 {eok:,}억"
     return f"{sign}{jo:,}조" if jo else f"{sign}{eok:,}억"

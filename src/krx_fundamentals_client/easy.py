@@ -27,7 +27,8 @@ from krx_fundamentals_client.scrapers.naver import NaverScraper
 
 T = TypeVar("T")
 
-_TICKER = re.compile(r"^[0-9A-Z]{6}$")
+#: 국내 단축코드: 숫자로 시작하는 6자리(ETF 등은 영문 대문자 포함, 예: 0126Z0).
+_TICKER = re.compile(r"\d[0-9A-Z]{5}")
 
 
 class StockNotFoundError(LookupError):
@@ -100,7 +101,7 @@ async def open_dart(api_key: str) -> DartScraper:
 
 
 def is_ticker(query: str) -> bool:
-    """6자리 종목코드(영문 포함, 예: ``0126Z0``)처럼 보이는지 본다.
+    """숫자로 시작하는 6자리 종목코드(영문 포함, 예: ``0126Z0``)처럼 보이는지 본다.
 
     Args:
         query: 검사할 문자열. 대소문자는 가리지 않는다.
@@ -108,7 +109,7 @@ def is_ticker(query: str) -> bool:
     Returns:
         종목코드 꼴이면 True.
     """
-    return bool(_TICKER.match(query.upper()))
+    return _TICKER.fullmatch(query.upper()) is not None
 
 
 def same_name(a: str, b: str) -> bool:
