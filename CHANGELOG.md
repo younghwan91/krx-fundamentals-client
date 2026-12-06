@@ -4,6 +4,7 @@
 
 ### 추가
 - 동기 헬퍼 `get_ratios`·`get_financials`·`get_dividends`: `await`·`asyncio` 없이 종목명이나 코드로 받습니다. Jupyter·Colab 처럼 이벤트 루프가 이미 도는 곳에서도 동작합니다. 종목을 정하지 못하면 `StockNotFoundError`.
+- `to_dataframe`: 모델(또는 리스트)을 pandas DataFrame 으로 바꿉니다. 선택 설치 `pip install "krx-fundamentals-client[pandas]"`.
 
 ### 고침
 - CLI: 출력 인코딩이 막대 글자(█░)를 못 쓰는 경우(Windows cp949 리다이렉트) `UnicodeEncodeError` 대신 ASCII 막대로 출력합니다.

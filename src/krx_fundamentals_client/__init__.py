@@ -6,6 +6,7 @@ from krx_fundamentals_client.easy import (
     get_financials,
     get_ratios,
 )
+from krx_fundamentals_client.frame import to_dataframe
 from krx_fundamentals_client.models.schemas import (
     Company,
     Dividend,
@@ -48,4 +49,5 @@ __all__ = [
     "get_ratios",
     "rank_stocks",
     "screen_stocks",
+    "to_dataframe",
 ]
