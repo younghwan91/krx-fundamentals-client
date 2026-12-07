@@ -4,7 +4,7 @@
 
 ## 지금 상태
 
-DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주식수·배당·최대주주·임원)와 네이버 경로(종목별 투자지표·종목 검색·컨센서스)는 동작합니다. 그 위에 동기 헬퍼(`get_ratios`·`get_financials`·`get_dividends`), `to_dataframe`, CLI(`--csv`·`--financials`)가 main 에 들어가 있습니다. KRX 정보데이터시스템 경로(`KrxScraper`)는 2026-08 에는 로그인 요구로, 2026-12 에는 Akamai 403 으로 막혀 `KrxBlockedError`를 냅니다. 그래서 전 종목 일괄 지표·섹터는 지금 받을 수 없습니다([docs/krx-blocked.md](docs/krx-blocked.md)). PyPI 에는 아직 올라가지 않아(배포 태그 없음) git 에서 설치합니다.
+DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주식수·배당·최대주주·임원)와 네이버 경로(종목별 투자지표·종목 검색·컨센서스)는 동작합니다. 그 위에 동기 헬퍼(`get_ratios`·`get_financials`·`get_dividends`), `to_dataframe`, CLI(`--csv`·`--financials`)가 main 에 들어가 있습니다. KRX 정보데이터시스템 경로(`KrxScraper`)는 2026-08 에는 로그인 요구로, 2026-12 에는 Akamai 403 으로 막혀 `KrxBlockedError`를 냅니다. 그래서 전 종목 일괄 지표·섹터는 지금 받을 수 없습니다([docs/krx-blocked.md](docs/krx-blocked.md)). PyPI 에 `0.3.0` 이 배포되어 `pip install krx-fundamentals-client` 로 설치합니다.
 
 **끝낸 것 (2026-12-07)**
 
