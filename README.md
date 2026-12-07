@@ -22,7 +22,7 @@
 설치도, API 키도 없이 터미널 한 줄로 종목을 나란히 비교합니다. 종목명이나 6자리 코드를 넣으면 됩니다.
 
 ```bash
-uvx --from git+https://github.com/younghwan91/krx-fundamentals-client krx-fundamentals 삼성전자 SK하이닉스 현대차 KB금융
+uvx krx-fundamentals-client 삼성전자 SK하이닉스 현대차 KB금융
 ```
 
 ```text
@@ -48,7 +48,7 @@ BPS                  92,903원        433,826원        443,872원        172,31
 코드에서는 2줄이면 됩니다. `await` 없이 부르므로 Jupyter·Colab에서도 그대로 동작합니다.
 
 ```python
-# pip install git+https://github.com/younghwan91/krx-fundamentals-client
+# pip install krx-fundamentals-client
 from krx_fundamentals_client import get_ratios
 print(get_ratios(["삼성전자", "000660"]))
 ```
@@ -62,10 +62,10 @@ print(get_ratios(["삼성전자", "000660"]))
 
 ## 빠른 시작
 
-PyPI에는 아직 올라와 있지 않아 git에서 바로 설치합니다. 결과를 pandas DataFrame으로 보려면 `[pandas]`를 붙입니다.
+PyPI에서 설치합니다. 결과를 pandas DataFrame으로 보려면 `[pandas]`를 붙입니다.
 
 ```bash
-pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"
+pip install "krx-fundamentals-client[pandas]"
 ```
 
 투자지표(네이버)는 키가 필요 없고, 재무제표·배당(DART)은 [opendart.fss.or.kr](https://opendart.fss.or.kr)에서 무료로 받는 API 키가 필요합니다. 쓰는 곳에 따라 세 갈래로 시작합니다.
@@ -303,7 +303,7 @@ OpenDART를 직접 부를 때, pykrx·FinanceDataReader를 쓸 때와 무엇이 
 | `min_delay` / `max_delay` (초) | DART·네이버 `0.3` / `1.0`, KRX `1.0` / `3.0` | 요청마다 이 범위에서 무작위로 쉽니다. 인스턴스에서 바꿀 수 있습니다(예: `naver.min_delay = 0.1`). |
 | `timeout` (초) | DART·네이버 `15.0`, KRX `30.0` | 요청 하나의 제한 시간입니다. |
 | `max_retries` | `3` | 5xx·408·429 응답이나 연결 실패 시 시도 횟수입니다. 시도 사이에 약 2초, 4초를 기다립니다. 그 밖의 4xx는 다시 보내지 않습니다. |
-| `[pandas]` extra | 설치 안 함 | `to_dataframe`을 쓸 때만 필요합니다: `pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"` |
+| `[pandas]` extra | 설치 안 함 | `to_dataframe`을 쓸 때만 필요합니다: `pip install "krx-fundamentals-client[pandas]"` |
 
 CLI(`krx-fundamentals`) 옵션은 다음과 같습니다.
 

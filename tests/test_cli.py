@@ -129,7 +129,10 @@ def test_readme_cli_command_matches_entry_points():
         "krx_fundamentals_client.cli:main"
     )
     for name in ("README.md", "README.en.md"):
-        assert "krx-fundamentals 삼성전자" in (root / name).read_text(encoding="utf-8")
+        text = (root / name).read_text(encoding="utf-8")
+        assert "uvx krx-fundamentals-client 삼성전자" in text
+        assert "pip install krx-fundamentals-client" in text
+        assert "git+https://" not in text  # PyPI 에 올라간 뒤로는 git 설치를 안내하지 않는다
 
 
 def test_sort_ratios_direction_and_missing_last():

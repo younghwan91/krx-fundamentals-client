@@ -22,7 +22,7 @@ Install with one pip line; no server, cache or scheduler — each call queries t
 One terminal line, no install and no API key: compare Korean stocks side by side by name or 6-digit code.
 
 ```bash
-uvx --from git+https://github.com/younghwan91/krx-fundamentals-client krx-fundamentals 삼성전자 SK하이닉스 현대차 KB금융
+uvx krx-fundamentals-client 삼성전자 SK하이닉스 현대차 KB금융
 ```
 
 ```text
@@ -48,7 +48,7 @@ BPS                  92,903원        433,826원        443,872원        172,31
 In code it's two lines, with no `await`, so it also works in Jupyter and Colab:
 
 ```python
-# pip install git+https://github.com/younghwan91/krx-fundamentals-client
+# pip install krx-fundamentals-client
 from krx_fundamentals_client import get_ratios
 print(get_ratios(["삼성전자", "000660"]))
 ```
@@ -64,10 +64,10 @@ More verified snippets (batch statements and debt ratio, screening, dividend his
 
 ## Quick start
 
-Not on PyPI yet; install directly from git. Add `[pandas]` to get results as DataFrames:
+Install from PyPI. Add `[pandas]` to get results as DataFrames:
 
 ```bash
-pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"
+pip install "krx-fundamentals-client[pandas]"
 ```
 
 Ratios (Naver) need no key; financial statements and dividends (DART) need a free key from [opendart.fss.or.kr](https://opendart.fss.or.kr). Pick a starting point:
@@ -155,7 +155,7 @@ The library reads no environment variables. Pass the key and tune request pacing
 | `min_delay` / `max_delay` (seconds) | DART, Naver `0.3` / `1.0`; KRX `1.0` / `3.0` | Each request waits a random time in this range. Change it on the instance, e.g. `naver.min_delay = 0.1`. |
 | `timeout` (seconds) | DART, Naver `15.0`; KRX `30.0` | Time limit for one request. |
 | `max_retries` | `3` | Attempts on a 5xx, 408 or 429 response or a connection failure, about 2 s and then 4 s apart. Other 4xx responses are not retried. |
-| `[pandas]` extra | not installed | Needed only for `to_dataframe`: `pip install "krx-fundamentals-client[pandas] @ git+https://github.com/younghwan91/krx-fundamentals-client"` |
+| `[pandas]` extra | not installed | Needed only for `to_dataframe`: `pip install "krx-fundamentals-client[pandas]"` |
 
 CLI (`krx-fundamentals`) options:
 
