@@ -19,7 +19,7 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 
 ## 우선순위별 남은 개선
 
-### 높음 — 첫 PyPI 릴리스 전에
+### 높음
 
 **3. 배포 공급망 마무리: M5 나머지**
 - 효과: PyPI 토큰을 발급받는 잡이 변경 가능한 도구를 받으면 오염된 패키지가 올라갈 수 있습니다. CI 권한과 액션 SHA 는 PR #46 에서 고정했고, 남는 것은 `publish.yml` 의 `pip install build twine` 버전 고정, `commit-identity.yml` 의 `actions/checkout@v7` SHA 고정, 저장소 설정의 `release` environment 필수 리뷰어와 `v*` 태그 보호 규칙입니다. 저장소 설정은 관리자가 합니다.
@@ -66,11 +66,10 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 
 ## 릴리스 계획
 
-**다음 릴리스 — 첫 PyPI 배포 (0.3.0 제안)**
+**0.3.0 — 첫 PyPI 배포 (2026-12-08, 끝남)**
 
-- 담는 것: CHANGELOG "다음 버전"(동기 헬퍼, `to_dataframe`, CLI 확장, `KrxBlockedError`, High 3건 수정, 서버 시절 API 폐기 예고, DART 견고성·호출 비용, 네이버 동시성, CLI 인코딩, `async with`), docstring·타입 힌트·mypy CI·설정 객체(공개 API 를 바꾸지 않는 범위), 높음 3.
-- 버전: 0.2.0 은 준비만 하고 배포하지 않았습니다(태그 없음). 그런데 CHANGELOG 0.2.0 절은 "첫 PyPI 배포"라고 적고 있습니다. 0.2.0 과 "다음 버전"을 0.3.0 하나로 합치고 그 문장을 고치기를 제안합니다. 태그는 `pyproject.toml` 버전과 같아야 `publish.yml` 을 통과합니다.
-- 관리자 몫: pypi.org 에 Trusted Publisher 등록(workflow `publish.yml`, environment `release`), `release` environment 필수 리뷰어, 태그 푸시.
+- 0.2.0(배포 안 함)과 그 뒤 변경을 합쳤습니다. 내용은 [CHANGELOG.md](CHANGELOG.md).
+- 배포 방법: `pyproject.toml` 버전과 CHANGELOG 제목을 올리고(`tests/test_release.py` 가 둘을 맞춰 봅니다) 머지한 뒤 `v<버전>` 태그를 푸시하면 `publish.yml` 이 Trusted Publishing 으로 올립니다. 남은 관리자 몫은 `release` environment 필수 리뷰어입니다.
 
 **그다음 릴리스 (0.4.0)**
 
@@ -81,4 +80,4 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 
 - 낮음 9·10·12, 배치 결과 모델, KRX 대안 검토.
 
-**버전 정책.** 1.0 전까지 minor 는 깨지는 변경을 담을 수 있지만 반드시 한 릴리스 앞서 `DeprecationWarning` 으로 예고하고, patch 는 고침만 담습니다. quant-airflow 는 `@main` 을 설치하므로 main 에 머지한 것이 다음 이미지에 바로 들어갑니다. 위 여섯 이름을 건드리는 PR 은 quant-airflow 쪽을 확인한 뒤 머지합니다. PyPI 배포 뒤에는 quant-airflow 도 버전을 고정해 받기를 권합니다.
+**버전 정책.** 1.0 전까지 minor 는 깨지는 변경을 담을 수 있지만 반드시 한 릴리스 앞서 `DeprecationWarning` 으로 예고하고, patch 는 고침만 담습니다. quant-airflow 는 아직 `@main` 을 설치하므로 main 에 머지한 것이 다음 이미지에 바로 들어갑니다. 위 여섯 이름을 건드리는 PR 은 quant-airflow 쪽을 확인한 뒤 머지합니다. PyPI 배포 뒤에는 quant-airflow 도 버전을 고정해 받기를 권합니다.

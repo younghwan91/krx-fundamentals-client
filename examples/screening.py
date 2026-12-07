@@ -5,7 +5,7 @@
 (docs/krx-blocked.md).
 
 사용법:
-    pip install git+https://github.com/younghwan91/krx-fundamentals-client
+    pip install krx-fundamentals-client
     python examples/screening.py
 """
 

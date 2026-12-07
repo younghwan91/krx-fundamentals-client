@@ -2,7 +2,7 @@
 
 > Async Python client that collects Korean company fundamentals (financial statements, investment ratios such as PER/PBR/EPS/dividend yield, dividends, shares outstanding, major shareholders, executives) from DART OpenAPI, Naver Finance and KRX and returns them as Pydantic models. A library, not a server: no cache, scheduler or storage; every call hits the source. Includes pure `screen_stocks` / `rank_stocks` functions.
 
-Install `pip install git+https://github.com/younghwan91/krx-fundamentals-client` (not on PyPI yet), Python 3.11+, import name `krx_fundamentals_client`.
+Install `pip install krx-fundamentals-client` (PyPI), Python 3.11+, import name `krx_fundamentals_client`.
 
 Rules for writing code against this library:
 
