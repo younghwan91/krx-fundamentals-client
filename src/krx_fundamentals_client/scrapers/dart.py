@@ -122,6 +122,20 @@ MULTI_BATCH_SIZE: int = DART_LIMITS.multi_batch_size
 YOY_FIELDS: tuple[str, ...] = ("revenue", "operating_income", "net_income")
 
 
+def _report_params(corp_code: str, year: int, report_type: ReportType) -> dict[str, str]:
+    """정기보고서 엔드포인트가 공통으로 받는 쿼리 파라미터를 만든다.
+
+    Args:
+        corp_code: DART 고유번호.
+        year: 사업연도.
+        report_type: 보고서 종류. :data:`REPORT_CODE` 로 ``reprt_code`` 를 정한다.
+
+    Returns:
+        ``corp_code``·``bsns_year``·``reprt_code`` 를 담은 딕셔너리(``crtfc_key`` 제외).
+    """
+    return {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": REPORT_CODE[report_type]}
+
+
 def _calc_yoy(current: float | None, prior: float | None) -> float | None:
     """전년동기 대비 증감률(%)을 계산한다.
 
@@ -457,16 +471,16 @@ class DartScraper(BaseScraper):
             DartQuotaExceededError: status 가 020(일한도 소진)일 때.
         """
         status = data.get("status", "")
-        if status != "000" and on_status is not None:
+        if status == "000":
+            return True
+        if on_status is not None:
             on_status(status, context)
         if status == QUOTA_EXHAUSTED_STATUS:
             suffix = f", {context}" if context else ""
             raise DartQuotaExceededError(f"DART API key exhausted daily quota (status=020{suffix})")
-        if status != "000":
-            msg = data.get("message", "unknown error")
-            logger.warning("[dart] %s — status=%s, message=%s", context, status, msg)
-            return False
-        return True
+        msg = data.get("message", "unknown error")
+        logger.warning("[dart] %s — status=%s, message=%s", context, status, msg)
+        return False
 
     # ------------------------------------------------------------------
     # 1. Corp Code Mapping (고유번호 매핑)
@@ -670,6 +684,44 @@ class DartScraper(BaseScraper):
         if on_status is not None:
             on_status(status, context)
 
+    async def _fetch_report(
+        self,
+        endpoint: str,
+        context: str,
+        ticker: str,
+        year: int,
+        report_type: ReportType = ReportType.ANNUAL,
+        on_status: Callable[[str, str], None] | None = None,
+    ) -> dict[str, Any] | None:
+        """한 종목의 정기보고서 엔드포인트를 불러 정상(status 000) 응답만 돌려준다.
+
+        종목코드를 고유번호로 바꾸고, 요청하고, status 를 확인하는 세 단계를 묶는다.
+        요청 실패와 000이 아닌 status 를 구분해야 하는 호출부는 쓰지 않는다.
+
+        Args:
+            endpoint: ``base_url`` 뒤에 붙일 경로 (예: ``"alotMatter.json"``).
+            context: 로그와 ``on_status`` 에 넘길 호출 설명.
+            ticker: 종목코드(6자리).
+            year: 사업연도.
+            report_type: 보고서 종류. 기본은 사업보고서.
+            on_status: 000이 아닌 status 를 ``(status, context)`` 로 받을 콜백.
+
+        Returns:
+            응답 JSON 객체. API 키가 없거나, corp_code 를 못 찾거나, 요청이 실패하거나,
+            status 가 000이 아니면 None.
+
+        Raises:
+            DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
+        """
+        corp_code = await self._require_corp_code(ticker)
+        if not corp_code:
+            return None
+        params = _report_params(corp_code, year, report_type)
+        data = await self._get_json(endpoint, params, context, on_status)
+        if data is None or not self._check_response(data, context, on_status=on_status):
+            return None
+        return data
+
     async def fetch_company(self, ticker: str) -> Company | None:
         """``company.json`` 으로 기업개황을 가져온다.
 
@@ -748,18 +800,11 @@ class DartScraper(BaseScraper):
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
-        corp_code = await self._require_corp_code(ticker)
-        if not corp_code:
-            return None
-
         context = f"financials({ticker},{year},{report_type})"
-        params = {
-            "corp_code": corp_code,
-            "bsns_year": str(year),
-            "reprt_code": REPORT_CODE[report_type],
-        }
-        data = await self._get_json("fnlttSinglAcnt.json", params, context, on_status)
-        if data is None or not self._check_response(data, context, on_status=on_status):
+        data = await self._fetch_report(
+            "fnlttSinglAcnt.json", context, ticker, year, report_type, on_status
+        )
+        if data is None:
             return None
 
         values = _parse_financial_rows(data.get("list", []))
@@ -807,6 +852,7 @@ class DartScraper(BaseScraper):
             return result
 
         reprt_code = REPORT_CODE[report_type]
+        context = f"financials_batch({year},{report_type})"
 
         for i in range(0, len(tickers), MULTI_BATCH_SIZE):
             batch = tickers[i : i + MULTI_BATCH_SIZE]
@@ -818,7 +864,6 @@ class DartScraper(BaseScraper):
             if not corp_to_ticker:
                 continue
 
-            context = f"financials_batch({year},{report_type})"
             params = {
                 "corp_code": ",".join(corp_to_ticker),
                 "bsns_year": str(year),
@@ -886,11 +931,7 @@ class DartScraper(BaseScraper):
 
         for report_type in SHARES_REPORT_FALLBACK:
             context = f"shares_outstanding({ticker},{year},{report_type})"
-            params = {
-                "corp_code": corp_code,
-                "bsns_year": str(year),
-                "reprt_code": REPORT_CODE[report_type],
-            }
+            params = _report_params(corp_code, year, report_type)
             data = await self._get_json("stockTotqySttus.json", params, context, on_status)
             if data is None:
                 # 요청 실패를 "이 보고서엔 없음"으로 보고 다음 보고서로 넘어가면
@@ -934,15 +975,10 @@ class DartScraper(BaseScraper):
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
-        corp_code = await self._require_corp_code(ticker)
-        if not corp_code:
-            return None
-
         # 배당에 관한 사항: alotMatter.json (alotDvdnd.json 은 존재하지 않는 URL — status 101)
         context = f"dividends({ticker},{year})"
-        params = {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": "11011"}
-        data = await self._get_json("alotMatter.json", params, context)
-        if data is None or not self._check_response(data, context):
+        data = await self._fetch_report("alotMatter.json", context, ticker, year)
+        if data is None:
             return None
 
         items: list[dict[str, Any]] = data.get("list", [])
@@ -970,14 +1006,9 @@ class DartScraper(BaseScraper):
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
-        corp_code = await self._require_corp_code(ticker)
-        if not corp_code:
-            return []
-
         context = f"shareholders({ticker},{year})"
-        params = {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": "11011"}
-        data = await self._get_json("hyslrSttus.json", params, context)
-        if data is None or not self._check_response(data, context):
+        data = await self._fetch_report("hyslrSttus.json", context, ticker, year)
+        if data is None:
             return []
 
         results: list[Shareholder] = []
@@ -1017,14 +1048,9 @@ class DartScraper(BaseScraper):
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
-        corp_code = await self._require_corp_code(ticker)
-        if not corp_code:
-            return []
-
         context = f"executives({ticker},{year})"
-        params = {"corp_code": corp_code, "bsns_year": str(year), "reprt_code": "11011"}
-        data = await self._get_json("exctvSttus.json", params, context)
-        if data is None or not self._check_response(data, context):
+        data = await self._fetch_report("exctvSttus.json", context, ticker, year)
+        if data is None:
             return []
 
         results: list[Executive] = []
