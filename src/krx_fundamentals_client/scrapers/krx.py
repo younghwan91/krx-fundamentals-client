@@ -11,8 +11,9 @@ import csv
 import io
 import logging
 import warnings
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeVar
 
 import httpx
 
@@ -33,6 +34,8 @@ from krx_fundamentals_client.scrapers.base import parse_float as _parse_float
 from krx_fundamentals_client.scrapers.base import parse_int as _parse_int
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 # 값의 출처는 config 다. 이 이름들은 예전 import 경로를 위해 남긴 별칭이다.
 OTP_URL = KRX_OTP_URL
@@ -139,6 +142,19 @@ def _float_cell(row: list[str], col: dict[str, int], name: str) -> float | None:
         IndexError: 컬럼은 있는데 행이 그 위치보다 짧을 때. 호출부가 그 행을 건너뛴다.
     """
     return _parse_float(row[col[name]]) if name in col else None
+
+
+def _won_to_eok(cell: str) -> float | None:
+    """원 단위 칸을 억원으로 읽는다.
+
+    Args:
+        cell: KRX CSV 의 금액 칸(원).
+
+    Returns:
+        억원 단위 값. 숫자가 아니면 None.
+    """
+    won = _parse_float(cell)
+    return None if won is None else won / 1_0000_0000
 
 
 class KrxScraper(BaseScraper):
@@ -259,6 +275,72 @@ class KrxScraper(BaseScraper):
         text = await self._download_csv(otp)
         return _parse_csv_rows(text)
 
+    async def _fetch_quote_column(
+        self,
+        market: Market,
+        trd_dd: str | None,
+        what: str,
+        columns: tuple[str, ...],
+        parse: Callable[[str], T | None],
+        *,
+        need_ticker: bool = False,
+    ) -> dict[str, T]:
+        """전종목 시세(MDCSTAT01501) CSV 를 받아 종목코드별로 한 컬럼의 값을 읽는다.
+
+        시가총액과 상장주식수가 이 CSV 에 함께 온다.
+
+        Args:
+            market: ``Market.KOSPI`` 또는 ``Market.KOSDAQ``.
+            trd_dd: 기준일 ``YYYYMMDD``. None 이면 최근 영업일.
+            what: 로그에 적을 이름(``"market-cap"``·``"listed-shares"``).
+            columns: 읽을 컬럼 이름 후보. 헤더에 있는 첫 이름을 쓰고, 경고에는 첫 후보를 적는다.
+            parse: 칸 문자열을 값으로 바꾸는 함수. None 을 돌려주면 그 행을 뺀다.
+            need_ticker: True 면 ``종목코드`` 컬럼이 없을 때도 "컬럼 없음" 경고를 낸다.
+                False 면 경고 없이 행마다 건너뛴다(시가총액의 기존 동작).
+
+        Returns:
+            ``{종목코드: 값}``. 지원하지 않는 시장이거나 데이터·컬럼이 없으면 빈 dict.
+            형식이 깨졌거나 값이 없는 행은 건너뛴다.
+
+        Raises:
+            KrxBlockedError: KRX 가 자동 수집을 막았을 때. 그 밖의 예외도
+                :meth:`_fetch_stat_csv` 와 같다.
+        """
+        date = trd_dd or _recent_business_day()
+        mkt_id = MARKET_CODE.get(market)
+        if mkt_id is None:
+            logger.warning("[krx] Unsupported market for %s: %s", what, market)
+            return {}
+
+        headers, rows = await self._fetch_stat_csv(
+            "dbms/MDC/STAT/standard/MDCSTAT01501",
+            {"mktId": mkt_id, "trdDd": date, "share": "1", "money": "1"},
+        )
+        if not rows:
+            logger.warning("[krx] No %s data for %s on %s", what, market, date)
+            return {}
+
+        col = {name: idx for idx, name in enumerate(headers)}
+        column = next((c for c in columns if c in col), None)
+        if column is None or (need_ticker and "종목코드" not in col):
+            logger.warning("[krx] %s column not found in headers: %s", columns[0], headers)
+            return {}
+
+        mapping: dict[str, T] = {}
+        for row in rows:
+            try:
+                ticker = row[col["종목코드"]].strip()
+                value = parse(row[col[column]])
+                if value is not None:
+                    mapping[ticker] = value
+            except (KeyError, IndexError):
+                continue
+
+        logger.info(
+            "[krx] Fetched %s for %d tickers in %s (%s)", what, len(mapping), market.value, date,
+        )
+        return mapping
+
     # ------------------------------------------------------------------ #
     #  PER / PBR / 배당수익률
     # ------------------------------------------------------------------ #
@@ -348,45 +430,9 @@ class KrxScraper(BaseScraper):
             httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
             httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
         """
-        date = trd_dd or _recent_business_day()
-        mkt_id = MARKET_CODE.get(market)
-        if mkt_id is None:
-            logger.warning("[krx] Unsupported market for market-cap: %s", market)
-            return {}
-
-        headers, rows = await self._fetch_stat_csv(
-            "dbms/MDC/STAT/standard/MDCSTAT01501",
-            {"mktId": mkt_id, "trdDd": date, "share": "1", "money": "1"},
+        return await self._fetch_quote_column(
+            market, trd_dd, "market-cap", ("시가총액", "시가총액(원)"), _won_to_eok,
         )
-        if not rows:
-            logger.warning("[krx] No market-cap data for %s on %s", market, date)
-            return {}
-
-        col = {name: idx for idx, name in enumerate(headers)}
-        cap_col = next(
-            (c for c in ("시가총액", "시가총액(원)") if c in col),
-            None,
-        )
-        if cap_col is None:
-            logger.warning("[krx] 시가총액 column not found in headers: %s", headers)
-            return {}
-
-        mapping: dict[str, float] = {}
-        for row in rows:
-            try:
-                ticker = row[col["종목코드"]].strip()
-                raw = _parse_float(row[col[cap_col]])
-                if raw is not None:
-                    # KRX reports in 원; convert to 억원
-                    mapping[ticker] = raw / 1_0000_0000
-            except (KeyError, IndexError):
-                continue
-
-        logger.info(
-            "[krx] Fetched market-cap for %d tickers in %s (%s)",
-            len(mapping), market.value, date,
-        )
-        return mapping
 
     # ------------------------------------------------------------------ #
     #  상장주식수 (Listed Shares)
@@ -425,40 +471,9 @@ class KrxScraper(BaseScraper):
             httpx.HTTPStatusError: 차단이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
             httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
         """
-        date = trd_dd or _recent_business_day()
-        mkt_id = MARKET_CODE.get(market)
-        if mkt_id is None:
-            logger.warning("[krx] Unsupported market for listed-shares: %s", market)
-            return {}
-
-        headers, rows = await self._fetch_stat_csv(
-            "dbms/MDC/STAT/standard/MDCSTAT01501",
-            {"mktId": mkt_id, "trdDd": date, "share": "1", "money": "1"},
+        return await self._fetch_quote_column(
+            market, trd_dd, "listed-shares", ("상장주식수",), _parse_int, need_ticker=True,
         )
-        if not rows:
-            logger.warning("[krx] No listed-shares data for %s on %s", market, date)
-            return {}
-
-        col = {name: idx for idx, name in enumerate(headers)}
-        if "상장주식수" not in col or "종목코드" not in col:
-            logger.warning("[krx] 상장주식수 column not found in headers: %s", headers)
-            return {}
-
-        mapping: dict[str, int] = {}
-        for row in rows:
-            try:
-                ticker = row[col["종목코드"]].strip()
-                shares = _parse_int(row[col["상장주식수"]])
-                if shares is not None:
-                    mapping[ticker] = shares
-            except (KeyError, IndexError):
-                continue
-
-        logger.info(
-            "[krx] Fetched listed-shares for %d tickers in %s (%s)",
-            len(mapping), market.value, date,
-        )
-        return mapping
 
     # ------------------------------------------------------------------ #
     #  업종별 시세 (Sector Overview)
