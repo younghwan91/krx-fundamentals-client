@@ -64,6 +64,8 @@ DART 재무제표·배당 조회, `to_dataframe`, 비동기 `DartScraper` 배치
 
 배치 부채비율·스크리닝·배당 이력·컨센서스·시점별 발행주식수 코드는 [사용 예](docs/guide.md#사용-예)에, OpenDART 직접 호출·pykrx·FinanceDataReader 비교는 [docs/comparison.md](docs/comparison.md)에 있습니다.
 
+재무비율 계산 쪽은 [fin-checkup](https://github.com/younghwan91/fin-checkup) 이 맡습니다 — DART 키 없이 재무비율 17개를 계산식과 함께 읽는 MCP 서버입니다.
+
 ## 왜 이렇게 만들었나
 
 - **서버가 아닌 라이브러리:** FastAPI·캐시·스케줄러를 걷어내고 라이브러리로 바꿨습니다([kiwoom-client](https://github.com/younghwan91/kiwoom-client), [krx-news-client](https://github.com/younghwan91/krx-news-client)와 같은 구조입니다).

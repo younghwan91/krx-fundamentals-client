@@ -64,6 +64,8 @@ See the [Guide](docs/guide.en.md#quick-start-details) and the [Colab notebook](e
 
 See [Usage examples](docs/guide.en.md#usage-examples) for batch debt ratios, screening, dividend history, analyst consensus, and point-in-time share counts, and [docs/comparison.en.md](docs/comparison.en.md) for measured differences against OpenDART, pykrx, and FinanceDataReader.
 
+Ratio calculation is handled by [fin-checkup](https://github.com/younghwan91/fin-checkup) — an MCP server that reads 17 financial ratios with their formulas, no DART API key needed.
+
 ## Why it is built this way
 
 - **A library, not a server:** FastAPI, cache, and scheduler were removed in favor of a client library, matching [kiwoom-client](https://github.com/younghwan91/kiwoom-client) and [krx-news-client](https://github.com/younghwan91/krx-news-client).
