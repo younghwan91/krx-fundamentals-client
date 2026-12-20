@@ -82,6 +82,26 @@ def test_get_ratios_drops_duplicates_keeping_order(naver):
     assert [r.ticker for r in ratios] == ["000660", "005930"]
 
 
+_HOLDINGS = ["sk하이닉스", "삼성전자", "sk하이닉스", "005930", "삼성전자"]
+
+
+def test_get_ratios_repeated_names_keep_first_position(naver):
+    # 보유 내역처럼 같은 이름이 여러 줄에 나와도 종목은 처음 나온 순서로 한 번씩 받는다
+    assert [r.ticker for r in easy.get_ratios(_HOLDINGS)] == ["000660", "005930"]
+    naver.fetch_batch.assert_awaited_once_with(["000660", "005930"])
+
+
+def test_get_ratios_searches_each_name_once(naver):
+    easy.get_ratios(_HOLDINGS)
+    assert [c.args for c in naver.search.await_args_list] == [("sk하이닉스",), ("삼성전자",)]
+
+
+def test_get_financials_searches_each_name_once(naver, dart):
+    fs = easy.get_financials(_HOLDINGS, 2023, api_key="k")
+    assert [f.ticker for f in fs] == ["000660", "005930"]
+    assert [c.args for c in naver.search.await_args_list] == [("sk하이닉스",), ("삼성전자",)]
+
+
 def test_get_ratios_unknown_name_raises(naver):
     with pytest.raises(easy.StockNotFoundError) as exc:
         easy.get_ratios(["삼성전자", "없는회사"])

@@ -29,6 +29,7 @@ from krx_fundamentals_client.easy import (
     is_ticker,
     open_dart,
     resolve_ticker,
+    resolve_unique,
     same_name,
 )
 from krx_fundamentals_client.models.schemas import FinancialStatement, InvestmentRatio
@@ -341,14 +342,15 @@ async def run(
     """
     naver = NaverScraper()
     naver.min_delay, naver.max_delay = 0.1, 0.3  # 몇 종목뿐이라 짧게
+
+    async def lookup(q: str) -> str | None:
+        code = await resolve(naver, q)
+        if code is None:
+            print(f"'{q}' 에 맞는 종목을 찾지 못했습니다.", file=sys.stderr)
+        return code
+
     try:
-        tickers: list[str] = []
-        for q in queries:
-            code = await resolve(naver, q)
-            if code is None:
-                print(f"'{q}' 에 맞는 종목을 찾지 못했습니다.", file=sys.stderr)
-            elif code not in tickers:
-                tickers.append(code)
+        tickers = list(await resolve_unique(queries, lookup))
         ratios = await naver.fetch_batch(tickers) if tickers else []
     finally:
         await naver.close()
@@ -448,16 +450,16 @@ async def run_financials(
     this_year = date.today().year
     span = range(this_year - years, this_year)  # 올해 사업보고서는 내년 3월에 나온다
     naver = NaverScraper()
+
+    async def lookup(q: str) -> str | None:
+        try:
+            return await resolve_ticker(naver, q)
+        except StockNotFoundError as e:
+            print(e, file=sys.stderr)
+            return None
+
     try:
-        targets: list[tuple[str, str]] = []
-        for q in queries:
-            try:
-                code = await resolve_ticker(naver, q)
-            except StockNotFoundError as e:
-                print(e, file=sys.stderr)
-                continue
-            if code not in [c for _, c in targets]:
-                targets.append((q, code))
+        targets = [(q, code) for code, q in (await resolve_unique(queries, lookup)).items()]
     finally:
         await naver.close()
     if not targets:
