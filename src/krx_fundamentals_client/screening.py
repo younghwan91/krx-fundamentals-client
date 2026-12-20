@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from operator import attrgetter
+
 from krx_fundamentals_client.models.schemas import Company, InvestmentRatio, Market, RankingMetric
 
 # RankingMetric → InvestmentRatio 필드 이름. REVENUE·NET_INCOME 은 InvestmentRatio 에
@@ -16,6 +18,25 @@ _RANKING_ATTR = {
     RankingMetric.ROE: "roe",
     RankingMetric.DIVIDEND_YIELD: "dividend_yield",
 }
+
+
+def _within(value: float | None, low: float | None, high: float | None) -> bool:
+    """지표 값이 주어진 경계 안에 있는지 본다. 경계값은 포함한다.
+
+    Args:
+        value: 종목의 지표 값.
+        low: 하한. None 이면 하한을 보지 않는다.
+        high: 상한. None 이면 상한을 보지 않는다.
+
+    Returns:
+        경계를 하나도 주지 않았으면 True. 경계를 줬는데 ``value`` 가 None 이면 False.
+        그 밖에는 ``value`` 가 하한보다 작지 않고 상한보다 크지 않으면 True.
+    """
+    if low is None and high is None:
+        return True
+    if value is None:
+        return False
+    return not ((low is not None and value < low) or (high is not None and value > high))
 
 
 def screen_stocks(
@@ -61,39 +82,21 @@ def screen_stocks(
         ValueError: ``market`` 이 ``Market`` 값이 아닐 때.
     """
     market_filter = Market(market.lower()) if market is not None else None
-    filtered = []
-    for r in ratios:
-        if market_filter is not None and r.market != market_filter:
-            continue
-        if per_min is not None and (r.per is None or r.per < per_min):
-            continue
-        if per_max is not None and (r.per is None or r.per > per_max):
-            continue
-        if pbr_min is not None and (r.pbr is None or r.pbr < pbr_min):
-            continue
-        if pbr_max is not None and (r.pbr is None or r.pbr > pbr_max):
-            continue
-        if roe_min is not None and (r.roe is None or r.roe < roe_min):
-            continue
-        if roe_max is not None and (r.roe is None or r.roe > roe_max):
-            continue
-        if dividend_yield_min is not None and (
-            r.dividend_yield is None or r.dividend_yield < dividend_yield_min
-        ):
-            continue
-        if market_cap_min is not None and (
-            r.market_cap is None or r.market_cap < market_cap_min
-        ):
-            continue
-        filtered.append(r)
-
+    sector_tickers: set[str] | None = None
     if sector:
-        sector_tickers = {
-            c.ticker for c in (companies or []) if sector.lower() in c.sector.lower()
-        }
-        filtered = [r for r in filtered if r.ticker in sector_tickers]
-
-    return filtered
+        needle = sector.lower()
+        sector_tickers = {c.ticker for c in companies or [] if needle in c.sector.lower()}
+    return [
+        r
+        for r in ratios
+        if (market_filter is None or r.market == market_filter)
+        and _within(r.per, per_min, per_max)
+        and _within(r.pbr, pbr_min, pbr_max)
+        and _within(r.roe, roe_min, roe_max)
+        and _within(r.dividend_yield, dividend_yield_min, None)
+        and _within(r.market_cap, market_cap_min, None)
+        and (sector_tickers is None or r.ticker in sector_tickers)
+    ]
 
 
 def rank_stocks(
@@ -114,7 +117,5 @@ def rank_stocks(
     Returns:
         기준 지표 값이 있는 종목만 정렬한 새 리스트.
     """
-    attr = _RANKING_ATTR.get(metric, "market_cap")
-    valid = [r for r in ratios if getattr(r, attr, None) is not None]
-    valid.sort(key=lambda r: getattr(r, attr, 0) or 0, reverse=not ascending)
-    return valid
+    value = attrgetter(_RANKING_ATTR.get(metric, "market_cap"))
+    return sorted((r for r in ratios if value(r) is not None), key=value, reverse=not ascending)
