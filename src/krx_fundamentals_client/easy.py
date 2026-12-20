@@ -152,6 +152,31 @@ async def resolve_ticker(naver: NaverScraper, query: str) -> str:
     raise StockNotFoundError(query, [name for _, name, _ in hits])
 
 
+async def resolve_unique(
+    queries: Iterable[str], lookup: Callable[[str], Awaitable[str | None]]
+) -> dict[str, str]:
+    """입력들을 종목코드로 정한다. 같은 입력은 한 번만 찾고 같은 코드는 한 번만 남긴다.
+
+    보유 내역처럼 같은 종목명이 여러 번 나와도 검색 요청은 이름마다 한 번이다.
+    찾지 못한 입력(``lookup`` 이 None)은 기억하지 않아, 다시 나오면 다시 찾는다.
+
+    Args:
+        queries: 종목명 또는 6자리 코드들.
+        lookup: 입력 하나를 종목코드로 정하는 함수. 정하지 못하면 None 을 돌려주거나
+            예외를 올린다(예외는 그대로 전파된다).
+
+    Returns:
+        ``{종목코드: 그 코드로 처음 정해진 입력}``. 코드가 처음 나온 순서를 따른다.
+    """
+    resolved: set[str] = set()
+    first_query: dict[str, str] = {}
+    for q in queries:
+        if q not in resolved and (code := await lookup(q)) is not None:
+            resolved.add(q)
+            first_query.setdefault(code, q)
+    return first_query
+
+
 def _run(coro: Coroutine[Any, Any, T]) -> T:
     """코루틴을 끝까지 돌려 결과를 돌려준다.
 
@@ -211,12 +236,7 @@ async def _resolve_all(naver: NaverScraper, queries: Sequence[str]) -> list[str]
     Raises:
         StockNotFoundError: 어느 하나라도 종목을 정하지 못했을 때.
     """
-    tickers: list[str] = []
-    for q in queries:
-        code = await resolve_ticker(naver, q)
-        if code not in tickers:
-            tickers.append(code)
-    return tickers
+    return list(await resolve_unique(queries, lambda q: resolve_ticker(naver, q)))
 
 
 async def _ratios(queries: list[str]) -> tuple[list[InvestmentRatio], list[str]]:

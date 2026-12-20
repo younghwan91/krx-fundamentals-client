@@ -117,6 +117,34 @@ def test_main_fails_when_nothing_found(fake_naver, capsys):
     assert "찾지 못했습니다" in capsys.readouterr().err
 
 
+_SAMSUNG_HIT = [("005930", "삼성전자", Market.KOSPI)]
+
+
+def test_main_repeated_name_shows_one_column(fake_naver, capsys):
+    naver = fake_naver([_ratio()])
+    naver.search.return_value = _SAMSUNG_HIT
+    assert cli.main(["삼성전자", "005930", "삼성전자", "--json"]) == 0
+    naver.fetch_batch.assert_awaited_once_with(["005930"])
+    captured = capsys.readouterr()
+    assert [r["ticker"] for r in json.loads(captured.out)] == ["005930"]
+    assert captured.err == ""
+
+
+def test_main_searches_a_repeated_name_once(fake_naver):
+    naver = fake_naver([_ratio()])
+    naver.search.return_value = _SAMSUNG_HIT
+    assert cli.main(["삼성전자", "005930", "삼성전자", "삼성전자"]) == 0
+    naver.search.assert_awaited_once_with("삼성전자")
+
+
+def test_main_repeated_unknown_name_is_reported_and_searched_each_time(fake_naver, capsys):
+    # 찾지 못한 이름은 기억하지 않는다 — 다시 나오면 다시 찾고 다시 알린다
+    naver = fake_naver([])
+    assert cli.main(["없는종목", "없는종목"]) == 1
+    assert capsys.readouterr().err.count("'없는종목' 에 맞는 종목을 찾지 못했습니다.") == 2
+    assert naver.search.await_count == 2
+
+
 def test_readme_cli_command_matches_entry_points():
     import tomllib
     from pathlib import Path
@@ -382,6 +410,39 @@ def test_financials_ambiguous_name_is_reported_not_guessed(fake_naver, fake_dart
     err = capsys.readouterr().err
     assert "삼성물산" in err  # 후보를 보여 준다
     assert fake_dart.calls == []  # 아무 종목이나 골라 DART 호출을 쓰지 않는다
+
+
+def test_financials_repeated_name_prints_one_block_titled_by_first_query(
+    fake_naver, fake_dart, capsys
+):
+    naver = fake_naver([])
+    naver.search.return_value = _SAMSUNG_HIT
+    assert cli.main(["삼성전자", "005930", "삼성전자", "--financials", "1"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.count("삼성전자 (005930)") == 1
+    assert captured.err == ""
+    assert fake_dart.calls == [("005930", date.today().year - 1)]
+
+
+def test_financials_searches_a_repeated_name_once(fake_naver, fake_dart):
+    naver = fake_naver([])
+    naver.search.return_value = _SAMSUNG_HIT
+    assert cli.main(["삼성전자", "삼성전자", "005930", "삼성전자", "--financials", "1"]) == 0
+    naver.search.assert_awaited_once_with("삼성전자")
+
+
+def test_financials_repeated_ambiguous_name_is_reported_and_searched_each_time(
+    fake_naver, fake_dart, capsys
+):
+    naver = fake_naver([])
+    naver.search.return_value = [
+        ("005930", "삼성전자", Market.KOSPI),
+        ("028260", "삼성물산", Market.KOSPI),
+    ]
+    assert cli.main(["삼성", "삼성", "--financials", "1"]) == 1
+    assert capsys.readouterr().err.count("삼성물산") == 2
+    assert naver.search.await_count == 2
+    assert fake_dart.calls == []
 
 
 def test_financials_bad_key_says_so(fake_naver, fake_dart, capsys):
