@@ -124,6 +124,23 @@ def _parse_csv_rows(text: str) -> _CsvTable:
     return _CsvTable(rows[0], rows[1:])
 
 
+def _float_cell(row: list[str], col: dict[str, int], name: str) -> float | None:
+    """있을 수도 없을 수도 있는 컬럼의 값을 float 으로 읽는다.
+
+    Args:
+        row: 데이터 행.
+        col: 컬럼 이름 → 위치.
+        name: 읽을 컬럼 이름.
+
+    Returns:
+        읽은 값. 컬럼이 없거나 값이 숫자가 아니면 None.
+
+    Raises:
+        IndexError: 컬럼은 있는데 행이 그 위치보다 짧을 때. 호출부가 그 행을 건너뛴다.
+    """
+    return _parse_float(row[col[name]]) if name in col else None
+
+
 class KrxScraper(BaseScraper):
     """KRX 정보데이터시스템 전종목 통계 CSV 스크래퍼.
 
@@ -149,6 +166,30 @@ class KrxScraper(BaseScraper):
     #  OTP two-step download
     # ------------------------------------------------------------------ #
 
+    async def _post(self, url: str, data: dict[str, Any], *, what: str) -> httpx.Response:
+        """KRX 에 Referer 를 붙여 POST 하고, 401·403 은 차단 예외로 바꾼다.
+
+        Args:
+            url: 요청 URL.
+            data: 폼 파라미터.
+            what: 차단 메시지에 적을 단계 이름(``"OTP 발급"`` 등).
+
+        Returns:
+            성공한 응답.
+
+        Raises:
+            KrxBlockedError: 응답이 401·403 일 때.
+            httpx.HTTPStatusError: 401·403 이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
+            httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
+        """
+        try:
+            return await self.fetch_post(url, data=data, headers={"Referer": REFERER})
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            if status in (401, 403):
+                raise KrxBlockedError(_BLOCKED_HINT.format(why=f"{what} {status}")) from e
+            raise
+
     async def _get_otp(self, params: dict[str, Any]) -> str:
         """1단계: KRX 에서 일회용 OTP 토큰을 받는다.
 
@@ -164,18 +205,7 @@ class KrxScraper(BaseScraper):
             httpx.HTTPStatusError: 401·403 이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
             httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
         """
-        try:
-            resp = await self.fetch_post(
-                OTP_URL,
-                data=params,
-                headers={"Referer": REFERER},
-            )
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code in (401, 403):
-                raise KrxBlockedError(
-                    _BLOCKED_HINT.format(why=f"OTP 발급 {e.response.status_code}")
-                ) from e
-            raise
+        resp = await self._post(OTP_URL, params, what="OTP 발급")
         otp = resp.text.strip()
         if otp == "LOGOUT":
             raise KrxBlockedError(_BLOCKED_HINT.format(why="OTP 응답 LOGOUT"))
@@ -197,18 +227,7 @@ class KrxScraper(BaseScraper):
             httpx.HTTPStatusError: 401·403 이 아닌 HTTP 오류가 재시도로도 풀리지 않을 때.
             httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
         """
-        try:
-            resp = await self.fetch_post(
-                DOWNLOAD_URL,
-                data={"code": otp},
-                headers={"Referer": REFERER},
-            )
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code in (401, 403):
-                raise KrxBlockedError(
-                    _BLOCKED_HINT.format(why=f"CSV 다운로드 {e.response.status_code}")
-                ) from e
-            raise
+        resp = await self._post(DOWNLOAD_URL, {"code": otp}, what="CSV 다운로드")
         return _decode_csv(resp.content)
 
     async def _fetch_stat_csv(
@@ -289,16 +308,12 @@ class KrxScraper(BaseScraper):
                         ticker=ticker,
                         name=name,
                         market=market,
-                        price=_parse_float(row[col["종가"]]) if "종가" in col else None,
-                        eps=_parse_float(row[col["EPS"]]) if "EPS" in col else None,
-                        per=_parse_float(row[col["PER"]]) if "PER" in col else None,
-                        bps=_parse_float(row[col["BPS"]]) if "BPS" in col else None,
-                        pbr=_parse_float(row[col["PBR"]]) if "PBR" in col else None,
-                        dividend_yield=(
-                            _parse_float(row[col["배당수익률"]])
-                            if "배당수익률" in col
-                            else None
-                        ),
+                        price=_float_cell(row, col, "종가"),
+                        eps=_float_cell(row, col, "EPS"),
+                        per=_float_cell(row, col, "PER"),
+                        bps=_float_cell(row, col, "BPS"),
+                        pbr=_float_cell(row, col, "PBR"),
+                        dividend_yield=_float_cell(row, col, "배당수익률"),
                     ),
                 )
             except (KeyError, IndexError) as e:
@@ -490,11 +505,7 @@ class KrxScraper(BaseScraper):
                 results.append(
                     SectorOverview(
                         sector=sector_name,
-                        total_market_cap=(
-                            _parse_float(row[col["시가총액"]])
-                            if "시가총액" in col
-                            else None
-                        ),
+                        total_market_cap=_float_cell(row, col, "시가총액"),
                     ),
                 )
             except (KeyError, IndexError) as e:
