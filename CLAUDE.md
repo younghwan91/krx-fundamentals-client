@@ -39,3 +39,9 @@ uv run --with mypy==1.15.0 mypy   # CI typecheck 잡. 설정은 pyproject [tool.
   quant-airflow `collectors/dart_earnings.py`·`dart_shares.py`·`dart_filing_dates.py`·`naver_consensus.py` 가 쓰는 공개 API
   (`DartScraper`·`DartQuotaExceededError`·`FinancialStatement`·`ReportType`·`NaverConsensusScraper`)의 시그니처·필드를 바꾸면 그쪽을 같이 확인한다.
 - 공개 레포다. 커밋·README 에 키·사내 정보를 넣지 않는다.
+
+## Branches (git flow)
+
+- Work PRs (`feat/`, `fix/`, `docs/`, `chore/`) target `develop` and squash-merge.
+- `main` takes only `release/x.y.z` (merge commit, then tag `vx.y.z`) and `hotfix/` (then merge `main` back into `develop`).
+- Both branches are protected by rulesets ("main via PR", "develop via PR"), with strict status checks; direct pushes are rejected.
