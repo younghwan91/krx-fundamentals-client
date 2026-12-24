@@ -169,6 +169,7 @@ class _Pacer:
     Attributes:
         owner: 이 줄을 쓰는 스크레이퍼. 다른 인스턴스의 요청은 줄에 서지 않는다.
         next_at: 다음 요청이 나갈 수 있는 가장 이른 시각(``time.monotonic``).
+        held_until: 서버가 기다리라고 한 시각. 이보다 이르게 잡은 자리는 무효다.
     """
 
     def __init__(self, owner: object) -> None:
@@ -179,6 +180,7 @@ class _Pacer:
         """
         self.owner = owner
         self.next_at = 0.0
+        self.held_until = 0.0
 
     def reserve(self, delay: float) -> float:
         """앞 요청의 출발 시각 ``delay`` 초 뒤로 자리를 잡는다.
@@ -200,7 +202,8 @@ class _Pacer:
         Args:
             seconds: 지금부터 미룰 초.
         """
-        self.next_at = max(self.next_at, time.monotonic() + seconds)
+        self.held_until = max(self.held_until, time.monotonic() + seconds)
+        self.next_at = max(self.next_at, self.held_until)
 
 
 #: 지금 도는 배치의 줄. :meth:`BaseScraper._paced` 안에서 띄운 태스크만 본다.
@@ -310,9 +313,10 @@ class BaseScraper(ABC):
 
     async def close(self) -> None:
         """열린 클라이언트를 닫고 비운다. 이미 닫혔으면 아무것도 하지 않는다."""
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-            self._client = None
+        # 먼저 떼어 낸다 — 닫는 동안 다른 태스크가 새로 연 클라이언트를 잃지 않게
+        client, self._client = self._client, None
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     def _pacer(self) -> _Pacer | None:
         """지금 이 인스턴스가 따라야 할 배치 줄을 돌려준다.
@@ -362,7 +366,16 @@ class BaseScraper(ABC):
         """
         delay = random.uniform(self.min_delay, self.max_delay)
         pacer = self._pacer()
-        await asyncio.sleep(delay if pacer is None else pacer.reserve(delay))
+        if pacer is None:
+            await asyncio.sleep(delay)
+            return
+        while True:
+            wait = pacer.reserve(delay)
+            start = pacer.next_at
+            await asyncio.sleep(wait)
+            if start >= pacer.held_until:
+                return
+            # 쉬는 동안 다른 요청이 Retry-After 를 받았다 — 그 시각 뒤로 자리를 다시 잡는다
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """요청을 보내고, 일시 오류(5xx·408·429·연결 실패)면 지수 백오프로 다시 보낸다.

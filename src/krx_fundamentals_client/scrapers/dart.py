@@ -491,6 +491,9 @@ class DartScraper(BaseScraper):
         #: 마지막 corpCode 다운로드가 실패한 까닭(``on_status`` 와 같은 status). 성공하면 None.
         self._corp_map_failure: str | None = None
         self._corp_map_lock = asyncio.Lock()
+        self._corp_download_lock = asyncio.Lock()
+        #: 매핑을 받다 한도가 떨어진 ``(키, 시각)``. 기다리던 조회가 다시 묻지 않게 한다.
+        self._corp_map_quota: tuple[str, datetime] | None = None
 
     # ------------------------------------------------------------------
     # API key check
@@ -559,7 +562,7 @@ class DartScraper(BaseScraper):
         """corpCode.xml ZIP을 다운로드하여 {stock_code: corp_code} 매핑을 반환한다.
 
         캐시가 있고 :data:`CORP_MAP_TTL` 이 지나지 않았으면 다시 받지 않는다.
-        받는 데 성공하면 캐시와 받은 시각을 갱신한다.
+        받는 데 성공하면 캐시와 받은 시각을 갱신한다. 동시에 불러도 한 번만 받는다.
 
         Returns:
             종목코드 → DART 고유번호 매핑. API 키가 없으면 빈 딕셔너리. 다운로드나
@@ -571,6 +574,11 @@ class DartScraper(BaseScraper):
         if not self._check_api_key():
             return {}
 
+        async with self._corp_download_lock:
+            return await self._download_corp_codes()
+
+    async def _download_corp_codes(self) -> dict[str, str]:
+        """:meth:`load_corp_codes` 의 본체. ``_corp_download_lock`` 을 쥐고 부른다."""
         # 캐시가 유효하면 재사용
         if (
             self._corp_map
@@ -662,13 +670,35 @@ class DartScraper(BaseScraper):
         async with self._corp_map_lock:
             now = datetime.now()
             if self._corp_map_due(now):
-                await self.load_corp_codes()
+                self._raise_if_quota_spent(now)
+                try:
+                    await self.load_corp_codes()
+                except DartQuotaExceededError:
+                    self._corp_map_quota = (self.api_key, now)
+                    raise
                 # 끝난 시도만 적는다 — 취소나 한도 예외 뒤에 5분 동안 "없음"만 돌려주지 않게
                 self._corp_map_attempted_at = now
         code = self._corp_map.get(ticker)
         if not code:
             logger.debug("[dart] No corp_code found for ticker=%s", ticker)
         return code
+
+    def _raise_if_quota_spent(self, now: datetime) -> None:
+        """방금 같은 키로 매핑을 받다 한도가 떨어졌으면 다시 묻지 않고 같은 예외를 올린다.
+
+        Args:
+            now: 판단 기준 시각. ``CORP_MAP_RETRY_AFTER`` 가 지났으면 다시 받게 둔다.
+
+        Raises:
+            DartQuotaExceededError: 같은 키의 한도 소진을 이미 확인했을 때.
+        """
+        if self._corp_map_quota is None:
+            return
+        key, spent_at = self._corp_map_quota
+        if key == self.api_key and now - spent_at < CORP_MAP_RETRY_AFTER:
+            raise DartQuotaExceededError(
+                f"DART API key exhausted daily quota (status={QUOTA_EXHAUSTED_STATUS}, corp_codes)"
+            )
 
     def _report_corp_map_failure(
         self, context: str, on_status: Callable[[str, str], None] | None
@@ -916,7 +946,8 @@ class DartScraper(BaseScraper):
         보낼 수 있다 — 종목별로 ``fnlttSinglAcnt``를 반복 호출하는 대신, 전체
         상장 종목을 이 배치로 훑으면 호출 수가 크게 준다 (예: 2,600여 종목 ×
         분기 4개 ≈ 10,400회 → 배치 27개 × 4 ≈ 108회). ``tickers``가
-        ``MULTI_BATCH_SIZE``를 넘으면 내부에서 자동으로 나눠 호출한다.
+        ``MULTI_BATCH_SIZE``를 넘으면 내부에서 자동으로 나눠 호출한다. 중복과 corp_code 가
+        없는 종목은 나누기 전에 빼므로 호출 수를 늘리지 않는다.
 
         결과에 없는 종목(해당 분기 공시가 없거나 corp_code를 못 찾은 경우)은
         ``None``으로 채워 넣는다 — 호출자가 KeyError 없이 순회할 수 있다.
@@ -948,17 +979,17 @@ class DartScraper(BaseScraper):
         context = f"financials_batch({year},{report_type})"
 
         try:
-            for i in range(0, len(tickers), MULTI_BATCH_SIZE):
-                batch = tickers[i : i + MULTI_BATCH_SIZE]
-                corp_to_ticker: dict[str, str] = {}
-                for ticker in batch:
-                    corp_code = await self._get_corp_code(ticker)
-                    if corp_code:
-                        corp_to_ticker[corp_code] = ticker
-                if not corp_to_ticker:
-                    self._report_corp_map_failure(context, on_status)
-                    continue
+            # 나누기 전에 바꾼다 — 매핑에 없는 종목(ETF 등)과 중복이 호출 자리를 쓰지 않게
+            mapped: list[tuple[str, str]] = []
+            for ticker in result:
+                corp_code = await self._get_corp_code(ticker)
+                if corp_code:
+                    mapped.append((corp_code, ticker))
+            if not mapped:
+                self._report_corp_map_failure(context, on_status)
 
+            for i in range(0, len(mapped), MULTI_BATCH_SIZE):
+                corp_to_ticker = dict(mapped[i : i + MULTI_BATCH_SIZE])
                 params = {
                     "corp_code": ",".join(corp_to_ticker),
                     "bsns_year": str(year),
@@ -978,7 +1009,7 @@ class DartScraper(BaseScraper):
                         continue
                     result[ticker] = _build_financial_statement(ticker, year, report_type, rows)
         except DartQuotaExceededError as e:
-            e.partial = result  # 매핑을 갱신하다 한도가 떨어져도 앞 청크 결과는 남긴다
+            e.partial = result  # 앞 청크에서 받은 결과는 버리지 않는다
             raise
 
         return result

@@ -7,7 +7,7 @@ import io
 import sys
 import warnings
 import zipfile
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -17,7 +17,6 @@ import pytest
 from krx_fundamentals_client import cli, easy
 from krx_fundamentals_client.scrapers import dart as dart_module
 from krx_fundamentals_client.scrapers.dart import (
-    CORP_MAP_TTL,
     TRANSPORT_FAILURE_STATUS,
     DartQuotaExceededError,
     DartScraper,
@@ -92,22 +91,6 @@ async def test_cancelled_corp_code_download_is_retried_at_once():
         await asyncio.wait_for(scraper._get_corp_code("005930"), 0.01)
     scraper.fetch = AsyncMock(return_value=_corp_zip())  # type: ignore[method-assign]
     assert await scraper._get_corp_code("005930") == "00126380"
-
-
-async def test_quota_while_refreshing_the_map_keeps_earlier_chunks(monkeypatch):
-    monkeypatch.setattr(dart_module, "MULTI_BATCH_SIZE", 1)
-    scraper = _scraper(corp_map={"005930": "A", "000660": "B"})
-
-    async def fetch(url: str, **kwargs: Any) -> httpx.Response:
-        if url.endswith("corpCode.xml"):
-            return _xml_error("020")
-        scraper._corp_map_loaded_at = datetime.now() - CORP_MAP_TTL - timedelta(minutes=1)
-        return _json(_rows("A"))
-
-    scraper.fetch = fetch  # type: ignore[method-assign]
-    with pytest.raises(DartQuotaExceededError) as exc:
-        await scraper.fetch_financials_batch(["005930", "000660"], 2024)
-    assert exc.value.partial["005930"].revenue == 100_000_000
 
 
 @pytest.mark.parametrize("status", ["800", "900", "010"])
