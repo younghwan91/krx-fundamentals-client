@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
+
 from krx_fundamentals_client.models.schemas import FinancialStatement, ReportType
-from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError
+from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError, DartScraper
 
 
 def batch_from(inst: Any) -> AsyncMock:
@@ -32,3 +34,17 @@ def batch_from(inst: Any) -> AsyncMock:
         return out
 
     return AsyncMock(side_effect=batch)
+
+
+def json_response(payload: dict[str, Any]) -> httpx.Response:
+    """DART 가 준 것처럼 보이는 HTTP 200 JSON 응답."""
+    request = httpx.Request("GET", "https://opendart.fss.or.kr/api/x")
+    return httpx.Response(200, json=payload, request=request)
+
+
+def scraper_with(*responses: Any, corp_map: dict[str, str] | None = None) -> DartScraper:
+    """``fetch`` 가 ``responses`` 를 차례로 돌려주는(예외면 올리는) ``DartScraper``."""
+    scraper = DartScraper(api_key="k")
+    scraper._corp_map = dict(corp_map or {})
+    scraper.fetch = AsyncMock(side_effect=list(responses))  # type: ignore[method-assign]
+    return scraper

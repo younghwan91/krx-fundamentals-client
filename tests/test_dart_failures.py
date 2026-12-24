@@ -22,12 +22,10 @@ from krx_fundamentals_client.scrapers.dart import (
     DartQuotaExceededError,
     DartScraper,
 )
+from tests.dart_fakes import json_response as _json
+from tests.dart_fakes import scraper_with as _scraper
 
 _REQUEST = httpx.Request("GET", "https://opendart.fss.or.kr/api/x")
-
-
-def _json(payload: dict[str, Any]) -> httpx.Response:
-    return httpx.Response(200, json=payload, request=_REQUEST)
 
 
 def _xml_error(status: str) -> httpx.Response:
@@ -55,13 +53,6 @@ def _rows(corp_code: str = "00126380") -> dict[str, Any]:
         "account_nm": "매출액", "thstrm_amount": "100,000,000",
     }
     return {"status": "000", "list": [row]}
-
-
-def _scraper(*responses: Any, corp_map: dict[str, str] | None = None) -> DartScraper:
-    scraper = DartScraper(api_key="k")
-    scraper._corp_map = dict(corp_map or {})
-    scraper.fetch = AsyncMock(side_effect=list(responses))  # type: ignore[method-assign]
-    return scraper
 
 
 KNOWN = {"005930": "00126380"}
