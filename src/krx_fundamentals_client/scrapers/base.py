@@ -11,6 +11,7 @@ import hashlib
 import logging
 import math
 import random
+import re
 import time
 import warnings
 from abc import ABC, abstractmethod
@@ -77,6 +78,48 @@ RETRYABLE_4XX = frozenset({408, 429})
 #: ``Retry-After`` 를 따르는 상태코드와 그 대기 상한(초).
 RETRY_AFTER_STATUSES = frozenset({429, 503})
 MAX_RETRY_AFTER = 60.0
+
+
+#: DART 가 쿼리로 받는 API 키. URL 이 찍히는 곳마다 값을 가린다.
+_API_KEY_PARAM = re.compile(r"(crtfc_key=)[^&\s'\"]+")
+
+
+def mask_api_key(text: str) -> str:
+    """URL 이 섞인 글에서 DART API 키(``crtfc_key``) 값을 ``***`` 로 바꾼다."""
+    return _API_KEY_PARAM.sub(r"\1***", text)
+
+
+class _MaskApiKeyFilter(logging.Filter):
+    """``httpx`` 로거가 INFO 로 찍는 요청 URL 에서 DART API 키를 가린다."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """URL 인자의 키만 가리고 기록은 늘 통과시킨다."""
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                mask_api_key(str(arg)) if isinstance(arg, httpx.URL) else arg
+                for arg in record.args
+            )
+        return True
+
+
+logging.getLogger("httpx").addFilter(_MaskApiKeyFilter())
+
+
+def _raise_for_status(resp: httpx.Response) -> None:
+    """``resp.raise_for_status`` 와 같지만 예외 문구의 URL 에서 API 키를 가린다.
+
+    Raises:
+        httpx.HTTPStatusError: 4xx·5xx 응답일 때. 원래 예외는 키가 든 문구를 갖고
+            있으므로 ``__cause__``·``__context__`` 로도 잇지 않는다.
+    """
+    try:
+        resp.raise_for_status()
+        return
+    except httpx.HTTPStatusError as e:
+        masked = httpx.HTTPStatusError(
+            mask_api_key(str(e)), request=e.request, response=e.response
+        )
+    raise masked
 
 
 def describe_http_error(exc: BaseException) -> str:
@@ -350,7 +393,7 @@ class BaseScraper(ABC):
             try:
                 await self._throttle()
                 resp = await client.request(method, url, **kwargs)
-                resp.raise_for_status()
+                _raise_for_status(resp)
                 return resp
             except (httpx.HTTPStatusError, httpx.RequestError) as e:
                 if attempt == self.max_retries or not _is_retryable(e):
@@ -379,7 +422,8 @@ class BaseScraper(ABC):
 
         Raises:
             ValueError: ``max_retries`` 가 1 미만일 때.
-            httpx.HTTPStatusError: 재시도로도 HTTP 오류가 풀리지 않을 때.
+            httpx.HTTPStatusError: 재시도로도 HTTP 오류가 풀리지 않을 때. 문구의
+                DART API 키는 ``***`` 로 가린다.
             httpx.RequestError: 재시도로도 연결·전송 오류가 풀리지 않을 때.
         """
         return await self._request("GET", url, **kwargs)
@@ -396,7 +440,8 @@ class BaseScraper(ABC):
 
         Raises:
             ValueError: ``max_retries`` 가 1 미만일 때.
-            httpx.HTTPStatusError: 재시도로도 HTTP 오류가 풀리지 않을 때.
+            httpx.HTTPStatusError: 재시도로도 HTTP 오류가 풀리지 않을 때. 문구의
+                DART API 키는 ``***`` 로 가린다.
             httpx.RequestError: 재시도로도 연결·전송 오류가 풀리지 않을 때.
         """
         return await self._request("POST", url, **kwargs)
