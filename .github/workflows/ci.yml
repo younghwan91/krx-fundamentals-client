@@ -44,7 +44,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         include:
           # 한국어 Windows 사용자: 기본 인코딩이 UTF-8 이 아니어서 생기는 회귀를 잡는다
           - os: windows-latest

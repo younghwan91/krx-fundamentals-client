@@ -1,0 +1,39 @@
+# publish.yml 이 배포 파일을 만들 때 쓰는 도구의 버전(빌드 백엔드와 간접 의존성 포함).
+# 핀이 없으면 태그를 푸시한 시점의 최신 릴리스가 PyPI 에 올릴 파일을 만든다.
+# 갱신: printf "build\ntwine\nhatchling\nhatch-fancy-pypi-readme>=24.1\n" |
+#   uv pip compile - --python-version 3.12 --python-platform linux --no-header --no-annotate
+build==1.6.1
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==51.0.1
+docutils==0.23.2
+hatch-fancy-pypi-readme==25.1.0
+hatchling==1.33.0
+id==1.6.1
+idna==3.22
+jaraco-classes==3.4.0
+jaraco-context==6.1.2
+jaraco-functools==4.6.0
+jeepney==0.9.0
+keyring==25.7.0
+markdown-it-py==4.4.0
+mdurl==0.1.2
+more-itertools==11.2.1
+nh3==0.3.8
+packaging==26.4
+pathspec==1.1.1
+pluggy==1.7.0
+pycparser==3.12
+pygments==2.21.1
+pyproject-hooks==1.3.3
+readme-renderer==46.0
+requests==2.34.2
+requests-toolbelt==1.0.0
+rfc3986==2.0.0
+rich==15.0.0
+secretstorage==3.5.0
+tomlkit==0.15.3
+trove-classifiers==2026.9.21.13
+twine==7.0.0
+urllib3==2.8.1
