@@ -77,7 +77,7 @@ Ratio calculation is handled by [fin-checkup](https://github.com/younghwan91/fin
 - **KRX path blocked (measured 2026-12):** KRX blocks automated downloads, so `KrxScraper` raises `KrxBlockedError`. Use `NaverScraper` for per-ticker price and valuation ratios ([docs/krx-blocked.md](docs/krx-blocked.md)).
 - **Optional numeric fields:** When a source does not provide an item, it stays `None` rather than being invented.
 - **DART `corp_code` cache:** The first call downloads the full mapping once and caches it on the instance for 24 hours, so reuse one scraper across tickers.
-- **Logs and the API key:** DART takes the key as a URL query parameter. This library keeps URLs out of its own logs, but the `httpx` logger prints request URLs at INFO; lower it with `logging.getLogger("httpx").setLevel(logging.WARNING)` if you collect logs.
+- **Logs and the API key:** DART takes the key as a URL query parameter. The key is masked as `crtfc_key=***` in error messages for requests sent by this library and in `httpx` INFO logs. An exception's `request.url` still holds the real key, so do not print it.
 - **One instance per event loop:** Use a scraper in a single event loop. Reusing one instance across two `asyncio.run` calls fails with "Event loop is closed".
 - **CLI output encoding:** When stdout or stderr cannot encode Korean (redirects and pipes on English Windows use cp1252), the CLI switches them to UTF-8.
 

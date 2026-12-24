@@ -77,7 +77,7 @@ DART 재무제표·배당 조회, `to_dataframe`, 비동기 `DartScraper` 배치
 - **KRX 경로 차단(2026-12 실측):** KRX가 자동 수집을 막아 `KrxScraper`는 `KrxBlockedError`를 냅니다. 시세·PER·PBR 같은 종목별 투자지표는 `NaverScraper`를 사용하세요([docs/krx-blocked.md](docs/krx-blocked.md)).
 - **누락 수치 처리:** 소스가 항목을 주지 않으면 값을 지어내지 않고 `None`으로 비워 둡니다.
 - **DART `corp_code` 캐시:** 첫 호출에서 전체 매핑을 내려받아 인스턴스에 24시간 캐시하므로 여러 종목을 조회할 때는 인스턴스를 재사용하세요.
-- **로그와 API 키:** DART는 키를 URL 쿼리로 받습니다. 이 라이브러리는 URL을 로그에 남기지 않지만 `httpx` 로거는 INFO 수준에서 요청 URL을 찍으므로, 로그를 모은다면 `logging.getLogger("httpx").setLevel(logging.WARNING)`으로 낮추세요.
+- **로그와 API 키:** DART는 키를 URL 쿼리로 받습니다. 이 라이브러리가 보낸 요청의 오류 문구와 `httpx` INFO 로그에서는 키를 `crtfc_key=***`로 가립니다. 예외의 `request.url`에는 키가 그대로 있으니 직접 출력하지 마세요.
 - **인스턴스와 이벤트 루프:** 스크레이퍼 하나는 이벤트 루프 하나에서만 쓰세요. `asyncio.run`을 두 번 부르며 같은 인스턴스를 쓰면 "Event loop is closed"로 실패합니다.
 - **CLI 출력 인코딩:** 한글을 못 쓰는 출력(영어 Windows 리다이렉트·파이프, cp1252)이면 CLI가 UTF-8로 전환해 씁니다.
 

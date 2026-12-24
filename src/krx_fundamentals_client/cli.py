@@ -16,7 +16,7 @@ import os
 import sys
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import NamedTuple, TextIO
 
@@ -64,7 +64,7 @@ class CliSettings:
         dart_api_key: ``DART_API_KEY`` 값(앞뒤 공백 제거). 없으면 빈 문자열.
     """
 
-    dart_api_key: str
+    dart_api_key: str = field(repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> CliSettings:

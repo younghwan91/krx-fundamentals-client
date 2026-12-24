@@ -16,6 +16,7 @@
 - `FinancialStatement.currency` 가 외화 공시에서도 늘 `"KRW"` 이던 것을 DART 행의 통화로 채웁니다. CLI `--financials` 는 외화 금액을 원화 조·억으로 찍지 않습니다.
 - DART 순이익 계정 `분기순이익(손실)`·`반기순이익(손실)` 을 읽습니다.
 - `Executive.role`·`tenure` 가 늘 비던 것을 고쳤습니다(DART 응답 키 `chrg_job`·`hffc_pd`). `is_registered` 는 `사내이사`·`사외이사`·`감사` 처럼 직책으로 적은 등기임원도 참입니다.
+- `fetch()` 를 직접 부르다 HTTP 오류가 나면 예외 문구(트레이스백)에 DART API 키가 찍히던 것을 `crtfc_key=***` 로 가립니다. `httpx` 로거가 INFO 로 찍는 요청 URL 도 가립니다.
 - DART corpCode 다운로드가 오류를 XML 로 줄 때도 status 를 읽습니다. 한도 소진(020)은 `DartQuotaExceededError` 로 올라옵니다.
 - corpCode 다운로드가 취소되거나 한도로 끝난 뒤 5분 동안 모든 종목이 `None` 이던 것을 고쳤습니다. 다운로드가 실패해 종목을 못 찾은 조회는 그 까닭을 `on_status` 로 알립니다.
 - DART 응답의 `list` 나 기업개황 항목이 `null` 이어도 예외가 나지 않습니다.
