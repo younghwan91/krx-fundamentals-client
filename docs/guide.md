@@ -299,7 +299,7 @@ CLI(`krx-fundamentals`) 옵션은 다음과 같습니다.
 | 옵션 | 설명 |
 |---|---|
 | `종목 ...` | 종목명이나 6자리 코드를 하나 이상 넣습니다. |
-| `--json` / `--csv` | 표 대신 JSON·CSV로 출력합니다. 둘은 같이 쓸 수 없습니다. |
+| `--json` / `--csv` | 표 대신 JSON·CSV로 출력합니다. 둘은 같이 쓸 수 없습니다. `market_cap`은 억원, `price`와 재무제표 금액은 원(외화 공시는 `currency`의 통화)입니다. |
 | `--sort per\|pbr\|dividend\|cap` | 열 순서를 정합니다. `per`·`pbr`은 낮은 순, `dividend`·`cap`은 높은 순입니다. |
 | `--financials N` | 투자지표 대신 DART 재무제표 최근 N개 사업연도(1~10)를 보여 줍니다. 환경변수 `DART_API_KEY`가 필요하고 `--sort`와는 같이 쓸 수 없습니다. |
 

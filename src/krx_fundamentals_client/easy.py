@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import operator
-import re
 import warnings
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +25,7 @@ from krx_fundamentals_client.models.schemas import (
 from krx_fundamentals_client.scrapers.dart import (
     NO_FILING_STATUS,
     QUOTA_EXHAUSTED_STATUS,
+    TICKER_PATTERN,
     DartQuotaExceededError,
     DartScraper,
 )
@@ -36,8 +36,6 @@ T = TypeVar("T")
 #: DART 조회가 실패한 사업연도와 그 status. ``(2023, "transport")`` 꼴.
 YearFailure = tuple[int, str]
 
-#: 국내 단축코드: 숫자로 시작하는 6자리(ETF 등은 영문 대문자 포함, 예: 0126Z0).
-_TICKER = re.compile(r"\d[0-9A-Z]{5}")
 
 
 class StockNotFoundError(LookupError):
@@ -109,8 +107,9 @@ async def open_dart(api_key: str) -> DartScraper:
     try:
         if not await dart.load_corp_codes():
             raise DartKeyError(
-                "DART 에서 종목 목록(corpCode)을 받지 못했습니다 — API 키가 맞는지"
-                "(https://opendart.fss.or.kr), 네트워크가 되는지 확인하세요."
+                f"DART 에서 종목 목록(corpCode)을 받지 못했습니다(status={dart._corp_map_failure})"
+                " — 010·011 이면 API 키(https://opendart.fss.or.kr), transport 면 네트워크를"
+                " 확인하세요."
             )
     except BaseException:
         await dart.close()
@@ -127,7 +126,7 @@ def is_ticker(query: str) -> bool:
     Returns:
         종목코드 꼴이면 True.
     """
-    return _TICKER.fullmatch(query.upper()) is not None
+    return TICKER_PATTERN.fullmatch(query.upper()) is not None
 
 
 def same_name(a: str, b: str) -> bool:
@@ -540,7 +539,9 @@ def get_financials(
         DartKeyError: 키가 비었거나 틀렸을 때.
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
         DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 것은 ``e.partial``.
+        ValueError: ``report_type`` 이 ``ReportType`` 값이 아닐 때.
     """
+    report_type = ReportType(report_type)
     stocks = _as_list(stock)
     failures: list[YearFailure] = []
     try:

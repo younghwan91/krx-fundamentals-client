@@ -27,6 +27,11 @@
 - `NaverScraper.fetch_batch(concurrency=...)`: 이미 차례를 기다리던 요청도 `Retry-After` 를 따릅니다.
 - `load_corp_codes()` 를 동시에 불러도 첫 다운로드가 성공하면 다시 받지 않습니다. 조회가 실패한 뒤 `api_key` 를 바꾸면 5분을 기다리지 않습니다. 한도가 끝난 키로 여러 조회를 동시에 돌리면 조회마다 다시 묻지 않고 바로 `DartQuotaExceededError` 를 냅니다.
 - `close()` 하는 동안 다른 태스크가 연 연결이 닫히지 않고 남던 것을 고쳤습니다.
+- `rank_stocks` 에 없는 지표 문자열(`"PER"` 등)을 주면 시가총액 순으로 정렬하지 않고 `ValueError` 를 냅니다.
+- 같은 스크레이퍼를 두 번째 `asyncio.run` 에서 쓰면 조용히 `None` 이 나오던 것을, 연결을 새로 열어 고쳤습니다.
+- 배치 메서드에 종목 목록 대신 문자열 하나를 주면 글자마다 조회하지 않고 `TypeError` 를 냅니다. DART 조회에 종목명이나 숫자를 주면 경고 로그를 남깁니다.
+- `DartKeyError` 문구에 DART status 를 적어 틀린 키와 네트워크 문제를 구분합니다. `get_financials` 는 틀린 `report_type` 을 요청 전에 `ValueError` 로 알립니다.
+- CLI: 표 아래에 조회 시각을 적고, 1~3월에 작년 재무제표가 없으면 아직 제출 전일 수 있다고 알립니다.
 - 최대주주 합계 행과 배당 항목명에 줄바꿈·전각 공백이 섞여도 알아봅니다.
 - DART 응답의 `list` 나 기업개황 항목이 `null` 이어도 예외가 나지 않습니다.
 - `years="2022"` 를 2년·0년으로 조회하지 않고 `TypeError` 를 냅니다. 숫자로 준 종목코드도 `TypeError` 로 알립니다.
