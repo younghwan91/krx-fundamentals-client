@@ -219,7 +219,9 @@ def dart(monkeypatch):
         )
     )
     inst.fetch_financials_batch = batch_from(inst)
-    inst.fetch_dividends = AsyncMock(side_effect=lambda t, y: Dividend(ticker=t, year=y))
+    inst.fetch_dividends = AsyncMock(
+        side_effect=lambda t, y, on_status=None: Dividend(ticker=t, year=y)
+    )
     inst.load_corp_codes = AsyncMock(return_value={"005930": "00126380"})
     inst.close = AsyncMock()
     keys: list[str] = []

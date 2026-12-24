@@ -10,7 +10,6 @@ import io
 import json
 import re
 import sys
-import zipfile
 from datetime import date
 from types import SimpleNamespace
 
@@ -21,19 +20,9 @@ from krx_fundamentals_client import cli, easy
 from krx_fundamentals_client.models.schemas import FinancialStatement, ReportType
 from krx_fundamentals_client.scrapers import base
 from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError, DartScraper
+from tests.dart_fakes import corp_zip
 
 CORPS = {"005930": "00126380", "000660": "00164779", "005380": "00164742"}
-
-
-def _corp_zip() -> bytes:
-    items = "".join(
-        f"<list><corp_code>{corp}</corp_code><stock_code>{code}</stock_code></list>"
-        for code, corp in CORPS.items()
-    )
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("CORPCODE.xml", f"<result>{items}</result>")
-    return buf.getvalue()
 
 
 def _rows(corp: str, year: int) -> list[dict[str, str]]:
@@ -58,7 +47,7 @@ class _FakeDart:
         path = request.url.path.rsplit("/", 1)[-1]
         self.paths.append(path)
         if path == "corpCode.xml":
-            return httpx.Response(200, content=_corp_zip())
+            return httpx.Response(200, content=corp_zip(CORPS))
         year = int(request.url.params["bsns_year"])
         corps = request.url.params["corp_code"].split(",")
         rows = [row for corp in corps for row in _rows(corp, year)]

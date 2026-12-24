@@ -251,6 +251,11 @@ def _build_financial_statement(
     )
 
 
+def _squash(text: str | None) -> str:
+    """공백류를 모두 지운다. DART 라벨에는 줄바꿈·전각 공백이 섞여 온다."""
+    return "".join((text or "").split())
+
+
 def _dividend_row_value(items: list[dict[str, Any]], se_contains: str) -> float | None:
     """alotMatter 행 중 ``se`` 가 ``se_contains`` 를 품은 행의 당기(``thstrm``) 값.
 
@@ -265,7 +270,7 @@ def _dividend_row_value(items: list[dict[str, Any]], se_contains: str) -> float 
         당기 값. 보통주 행이 있으면 그 행의 값(파싱 실패 시 None 일 수 있다),
         없으면 값이 있는 첫 행의 값. 맞는 행이 없거나 모두 비었으면 None.
     """
-    matched = [it for it in items if se_contains in (it.get("se") or "").replace(" ", "")]
+    matched = [it for it in items if se_contains in _squash(it.get("se"))]
     for it in matched:
         if "보통주" in (it.get("stock_knd") or ""):
             return parse_float(it.get("thstrm"))
@@ -310,7 +315,7 @@ def _is_registered_executive(label: str | None) -> bool:
     회사에 따라 ``등기임원`` 대신 ``사내이사``·``사외이사``·``감사`` 처럼 직책을 적는다.
     모두 등기해야 하는 자리라 ``미등기``·``비등기`` 와 빈 값·``-`` 만 아니라고 본다.
     """
-    text = "".join((label or "").split())
+    text = _squash(label)
     return text not in ("", "-") and not text.startswith(("미등기", "비등기"))
 
 
@@ -369,7 +374,7 @@ def _parse_shares_outstanding(
     candidates: list[dict[str, Any]] = []
     unknown: list[str] = []
     for row in rows:
-        label = "".join((row.get("se") or "").split()).replace("의결권이", "의결권")
+        label = _squash(row.get("se")).replace("의결권이", "의결권")
         if any(word in label for word in _SHARES_LABEL_EXCLUDE):
             continue
         if any(word in label for word in _SHARES_LABEL_COMMON):
@@ -1155,7 +1160,7 @@ class DartScraper(BaseScraper):
         results: list[Shareholder] = []
         for item in data.get("list") or []:
             name = (item.get("nm") or "").strip()
-            if not name or name.replace(" ", "") in _SHAREHOLDER_TOTAL_NAMES:
+            if not name or _squash(name) in _SHAREHOLDER_TOTAL_NAMES:
                 continue  # 합계 행을 주주로 넣으면 지분율을 두 번 센다
             results.append(
                 Shareholder(

@@ -167,9 +167,8 @@ async def test_krx_fetch_listed_shares_skips_bad_rows_and_logs(krx_env):
     "name, columns, warned_column",
     [
         ("market-cap", ["종목코드", "종가", "상장주식수"], "시가총액"),
-        # 종목코드가 없을 때 둘이 다르다: 시가총액은 행마다 건너뛰고 INFO 0, 상장주식수는 경고
-        ("market-cap", ["종목명", "시가총액", "상장주식수"], None),
-        ("listed-shares", ["종목명", "시가총액", "상장주식수"], "상장주식수"),
+        ("market-cap", ["종목명", "시가총액", "상장주식수"], "종목코드"),
+        ("listed-shares", ["종목명", "시가총액", "상장주식수"], "종목코드"),
         ("listed-shares", ["종목코드", "시가총액", "종가"], "상장주식수"),
     ],
     ids=["cap-no-cap", "cap-no-ticker", "shares-no-ticker", "shares-no-shares"],

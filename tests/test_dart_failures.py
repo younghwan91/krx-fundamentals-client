@@ -6,7 +6,6 @@ import asyncio
 import io
 import sys
 import warnings
-import zipfile
 from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock
@@ -21,6 +20,7 @@ from krx_fundamentals_client.scrapers.dart import (
     DartQuotaExceededError,
     DartScraper,
 )
+from tests.dart_fakes import corp_zip
 from tests.dart_fakes import json_response as _json
 from tests.dart_fakes import scraper_with as _scraper
 
@@ -35,15 +35,8 @@ def _xml_error(status: str) -> httpx.Response:
     return httpx.Response(200, content=body.encode(), request=_REQUEST)
 
 
-def _corp_zip() -> httpx.Response:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            "CORPCODE.xml",
-            "<result><list><corp_code>00126380</corp_code>"
-            "<stock_code>005930</stock_code></list></result>",
-        )
-    return httpx.Response(200, content=buf.getvalue(), request=_REQUEST)
+def _corp_list() -> httpx.Response:
+    return httpx.Response(200, content=corp_zip(KNOWN), request=_REQUEST)
 
 
 def _rows(corp_code: str = "00126380") -> dict[str, Any]:
@@ -73,7 +66,7 @@ async def test_corp_code_xml_error_reaches_on_status():
 
 
 async def test_unknown_ticker_with_a_loaded_map_is_not_a_failure():
-    scraper = _scraper(_corp_zip())
+    scraper = _scraper(_corp_list())
     seen: list[str] = []
     result = await scraper.fetch_financials("999999", 2024, on_status=lambda s, c: seen.append(s))
     assert (result, seen) == (None, [])
@@ -89,7 +82,7 @@ async def test_cancelled_corp_code_download_is_retried_at_once():
     scraper.fetch = hang  # type: ignore[method-assign]
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(scraper._get_corp_code("005930"), 0.01)
-    scraper.fetch = AsyncMock(return_value=_corp_zip())  # type: ignore[method-assign]
+    scraper.fetch = AsyncMock(return_value=_corp_list())  # type: ignore[method-assign]
     assert await scraper._get_corp_code("005930") == "00126380"
 
 
@@ -120,7 +113,7 @@ async def test_null_company_fields_become_empty():
 
 
 def _open(monkeypatch: pytest.MonkeyPatch, *responses: Any) -> None:
-    scraper = _scraper(_corp_zip(), *responses)
+    scraper = _scraper(_corp_list(), *responses)
     monkeypatch.setattr(easy, "DartScraper", lambda api_key: scraper)
 
 

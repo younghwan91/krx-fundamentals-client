@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -48,3 +50,15 @@ def scraper_with(*responses: Any, corp_map: dict[str, str] | None = None) -> Dar
     scraper._corp_map = dict(corp_map or {})
     scraper.fetch = AsyncMock(side_effect=list(responses))  # type: ignore[method-assign]
     return scraper
+
+
+def corp_zip(mapping: dict[str, str]) -> bytes:
+    """``{종목코드: 고유번호}`` 를 담은 corpCode.xml ZIP 바이트."""
+    items = "".join(
+        f"<list><corp_code>{corp}</corp_code><stock_code>{code}</stock_code></list>"
+        for code, corp in mapping.items()
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("CORPCODE.xml", f"<result>{items}</result>")
+    return buf.getvalue()

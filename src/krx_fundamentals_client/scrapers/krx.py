@@ -282,8 +282,6 @@ class KrxScraper(BaseScraper):
         what: str,
         columns: tuple[str, ...],
         parse: Callable[[str], T | None],
-        *,
-        need_ticker: bool = False,
     ) -> dict[str, T]:
         """전종목 시세(MDCSTAT01501) CSV 를 받아 종목코드별로 한 컬럼의 값을 읽는다.
 
@@ -295,8 +293,6 @@ class KrxScraper(BaseScraper):
             what: 로그에 적을 이름(``"market-cap"``·``"listed-shares"``).
             columns: 읽을 컬럼 이름 후보. 헤더에 있는 첫 이름을 쓰고, 경고에는 첫 후보를 적는다.
             parse: 칸 문자열을 값으로 바꾸는 함수. None 을 돌려주면 그 행을 뺀다.
-            need_ticker: True 면 ``종목코드`` 컬럼이 없을 때도 "컬럼 없음" 경고를 낸다.
-                False 면 경고 없이 행마다 건너뛴다(시가총액의 기존 동작).
 
         Returns:
             ``{종목코드: 값}``. 지원하지 않는 시장이거나 데이터·컬럼이 없으면 빈 dict.
@@ -322,8 +318,9 @@ class KrxScraper(BaseScraper):
 
         col = {name: idx for idx, name in enumerate(headers)}
         column = next((c for c in columns if c in col), None)
-        if column is None or (need_ticker and "종목코드" not in col):
-            logger.warning("[krx] %s column not found in headers: %s", columns[0], headers)
+        if column is None or "종목코드" not in col:
+            missing = columns[0] if column is None else "종목코드"
+            logger.warning("[krx] %s column not found in headers: %s", missing, headers)
             return {}
 
         mapping: dict[str, T] = {}
@@ -472,7 +469,7 @@ class KrxScraper(BaseScraper):
             httpx.RequestError: 연결·전송 오류가 재시도로도 풀리지 않을 때.
         """
         return await self._fetch_quote_column(
-            market, trd_dd, "listed-shares", ("상장주식수",), _parse_int, need_ticker=True,
+            market, trd_dd, "listed-shares", ("상장주식수",), _parse_int,
         )
 
     # ------------------------------------------------------------------ #
