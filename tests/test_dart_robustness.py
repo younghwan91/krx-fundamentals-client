@@ -129,15 +129,6 @@ async def test_shares_outstanding_stops_on_transport_failure():
     assert seen == [TRANSPORT_FAILURE_STATUS]
 
 
-async def test_shares_outstanding_still_falls_back_on_no_filing():
-    scraper = _scraper({"005930": "00126380"})
-    no_filing = _json({"status": "013", "message": "조회된 데이타가 없습니다."})
-    scraper.fetch = AsyncMock(return_value=no_filing)
-
-    assert await scraper.fetch_shares_outstanding("005930", 2024) is None
-    assert scraper.fetch.await_count == 4  # 사업→3분기→반기→1분기
-
-
 # ---------------------------------------------------------------- #36 부분 결과
 
 

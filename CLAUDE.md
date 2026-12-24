@@ -7,7 +7,7 @@ DART·KRX·네이버에서 기업 펀더멘탈(재무제표·투자지표·배�
 
 ```bash
 uv sync --extra dev
-uv run pytest -q                  # ~50 tests, 1초 미만. HTTP 는 pytest-httpx 목
+uv run pytest -q                  # 약 650개, 몇 초. HTTP 는 pytest-httpx 목
 uv run ruff check src tests       # CI 와 같은 ruff==0.16.2 (핀은 의도 — a53d387)
 uv lock --check                   # uv.lock 은 커밋한다
 uv run --with mypy==1.15.0 mypy   # CI typecheck 잡. 설정은 pyproject [tool.mypy], mypy 는 dev 의존성에 없다

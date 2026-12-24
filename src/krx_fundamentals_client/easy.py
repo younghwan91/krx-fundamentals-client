@@ -77,6 +77,19 @@ class DartKeyError(ValueError):
     """
 
 
+def _clean_key(api_key: str) -> str:
+    """앞뒤 공백을 지운 DART 키를 돌려준다. 네트워크 요청 전에 빈 키를 거른다.
+
+    Raises:
+        DartKeyError: 키가 비었을 때.
+    """
+    if not api_key or not api_key.strip():
+        raise DartKeyError(
+            "DART API 키가 비어 있습니다 — https://opendart.fss.or.kr 에서 무료로 받으세요."
+        )
+    return api_key.strip()
+
+
 async def open_dart(api_key: str) -> DartScraper:
     """키를 확인한 ``DartScraper`` 를 연다.
 
@@ -92,11 +105,7 @@ async def open_dart(api_key: str) -> DartScraper:
         DartKeyError: 키가 비었거나 corpCode 목록을 받지 못했을 때.
         DartQuotaExceededError: corpCode 를 받다가 일한도 소진 응답을 받았을 때.
     """
-    if not api_key or not api_key.strip():
-        raise DartKeyError(
-            "DART API 키가 비어 있습니다 — https://opendart.fss.or.kr 에서 무료로 받으세요."
-        )
-    dart = DartScraper(api_key=api_key.strip())
+    dart = DartScraper(api_key=_clean_key(api_key))
     try:
         if not await dart.load_corp_codes():
             raise DartKeyError(
@@ -328,8 +337,7 @@ async def _open_for(stocks: Sequence[str], api_key: str) -> tuple[list[str], Dar
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
         DartQuotaExceededError: corpCode 를 받다가 일한도를 다 썼을 때.
     """
-    if not api_key or not api_key.strip():
-        await open_dart(api_key)  # 네트워크 전에 DartKeyError
+    _clean_key(api_key)
     naver = NaverScraper()
     try:
         tickers = await _resolve_all(naver, stocks)
@@ -456,8 +464,7 @@ async def _financials(
         DartQuotaExceededError: DART 일한도를 다 썼을 때.
     """
     if not stocks:
-        if not api_key or not api_key.strip():
-            await open_dart(api_key)  # 빈 키는 네트워크 전에 DartKeyError
+        _clean_key(api_key)
         return []  # corpCode 목록을 받을 까닭이 없다
     tickers, dart = await _open_for(stocks, api_key)
     try:

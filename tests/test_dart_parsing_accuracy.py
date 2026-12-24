@@ -133,3 +133,19 @@ async def test_registered_executive_labels(raw, expected):
     executives = await _scraper([{"nm": "김", "rgist_exctv_at": raw}]).fetch_executives(
         "005930", 2024)
     assert executives[0].is_registered is expected
+
+
+@pytest.mark.parametrize("total", ["합 계", "합\n계", "합\u3000계", "합\xa0계"])
+async def test_total_row_is_dropped_whatever_the_spacing(total):
+    holders = await _scraper([
+        {"nm": "갑", "trmend_posesn_stock_qota_rt": "10.0"},
+        {"nm": total, "trmend_posesn_stock_qota_rt": "10.0"},
+    ]).fetch_shareholders("005930", 2024)
+    assert [h.name for h in holders] == ["갑"]
+
+
+async def test_dividend_label_with_a_newline():
+    rows = [{"se": "주당\n현금배당금(원)", "stock_knd": "보통주", "thstrm": "1,444"}]
+    dividend = await _scraper(rows).fetch_dividends("005930", 2024)
+    assert dividend is not None
+    assert dividend.dividend_per_share == 1444

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import io
 import time
-import zipfile
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -17,15 +15,11 @@ from krx_fundamentals_client.scrapers import dart as dart_module
 from krx_fundamentals_client.scrapers.base import _Pacer
 from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError, DartScraper
 from krx_fundamentals_client.scrapers.naver import NaverScraper
-from tests.dart_fakes import json_response, scraper_with
+from tests.dart_fakes import corp_zip, json_response, scraper_with
 
 
-def _corp_zip() -> httpx.Response:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        row = "<list><corp_code>A</corp_code><stock_code>005930</stock_code></list>"
-        zf.writestr("CORPCODE.xml", f"<result>{row}</result>")
-    return httpx.Response(200, content=buf.getvalue())
+def _corp_list() -> httpx.Response:
+    return httpx.Response(200, content=corp_zip({"005930": "A"}))
 
 
 def _slow(response: httpx.Response) -> AsyncMock:
@@ -51,7 +45,7 @@ async def test_unmapped_and_repeated_tickers_do_not_cost_calls(monkeypatch):
 
 async def test_concurrent_load_corp_codes_downloads_once():
     scraper = DartScraper(api_key="k")
-    scraper.fetch = _slow(_corp_zip())  # type: ignore[method-assign]
+    scraper.fetch = _slow(_corp_list())  # type: ignore[method-assign]
     await asyncio.gather(
         *(scraper.load_corp_codes() for _ in range(5)), scraper._get_corp_code("005930")
     )
@@ -71,7 +65,7 @@ async def test_spent_key_is_asked_once_by_concurrent_lookups():
 
 @pytest.mark.parametrize("status", ["010", "020"])
 async def test_failed_key_does_not_block_another_key(status):
-    scraper = scraper_with(json_response({"status": status}), _corp_zip())
+    scraper = scraper_with(json_response({"status": status}), _corp_list())
     with contextlib.suppress(DartQuotaExceededError):
         await scraper._get_corp_code("005930")
     scraper.api_key = "next-key"

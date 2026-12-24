@@ -23,18 +23,19 @@ except KrxBlockedError:
 OTP 발급은 다시 정상 토큰(44자)을 주지만, CSV 다운로드(`comm/fileDn/download_csv/download.cmd`)가
 **403 Forbidden** 이다. 응답에 Akamai 봇 관리 쿠키(`ak_bmsc`)가 붙는다 — 브라우저가 아닌 요청을
 막는다. 고치기 전 코드는 `BaseScraper._request` 의 재시도(3회, 약 15초) 뒤 `httpx.HTTPStatusError`
-를 그대로 올렸다. 지금은 403 을 재시도하지 않고, `_download_csv` 가 401·403 을 바로 `KrxBlockedError` 로 바꾼다.
+를 그대로 올렸다. 지금은 403 을 재시도하지 않고, `_post` 가 401·403 을 바로 `KrxBlockedError` 로 바꾼다.
 
 ## 2026-08: OTP 가 `LOGOUT`
 
 KRX 정보데이터시스템이 MDCSTAT 계열에 회원 로그인을 걸면서, OTP 발급
 (`comm/fileDn/GenerateOTP/generate.cmd`)이 토큰 대신 문자열 `LOGOUT` 을 돌려준다.
 
-[`KrxScraper._get_otp`](../src/krx_fundamentals_client/scrapers/krx.py) 는 응답이 비었는지와
-500자를 넘는지만 검사한다. `LOGOUT` 은 6자라 이 검사를 통과하고, 정상 OTP 로 간주돼 그대로
-다운로드 단계로 넘어간다. 다운로드는 빈 CSV 를 받고 파서는 **예외 없이 빈 리스트를 반환**한다.
+고치기 전 [`KrxScraper._get_otp`](../src/krx_fundamentals_client/scrapers/krx.py) 는 응답이 비었는지와
+500자를 넘는지만 검사했다. `LOGOUT` 은 6자라 이 검사를 통과했고, 정상 OTP 로 간주돼 그대로
+다운로드 단계로 넘어갔다. 다운로드는 빈 CSV 를 받고 파서는 **예외 없이 빈 리스트를 반환**했다.
 
 ```python
+# 고치기 전 코드
 otp = resp.text.strip()
 if not otp or len(otp) > 500:
     raise ValueError(f"Unexpected OTP response (len={len(otp)})")

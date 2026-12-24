@@ -46,7 +46,7 @@ async def test_financials_request_the_named_report(report_type, code):
 
 async def test_shares_try_annual_q3_half_q1_in_order():
     scraper = scraper_with(*[json_response(NO_FILING)] * 4, corp_map=KNOWN)
-    await scraper.fetch_shares_outstanding("005930", 2024)
+    assert await scraper.fetch_shares_outstanding("005930", 2024) is None
     assert _sent(scraper) == [
         ("stockTotqySttus.json", code) for code in ("11011", "11014", "11012", "11013")
     ]

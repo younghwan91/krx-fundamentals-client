@@ -27,6 +27,7 @@
 - `NaverScraper.fetch_batch(concurrency=...)`: 이미 차례를 기다리던 요청도 `Retry-After` 를 따릅니다.
 - `load_corp_codes()` 를 동시에 불러도 첫 다운로드가 성공하면 다시 받지 않습니다. 조회가 실패한 뒤 `api_key` 를 바꾸면 5분을 기다리지 않습니다. 한도가 끝난 키로 여러 조회를 동시에 돌리면 조회마다 다시 묻지 않고 바로 `DartQuotaExceededError` 를 냅니다.
 - `close()` 하는 동안 다른 태스크가 연 연결이 닫히지 않고 남던 것을 고쳤습니다.
+- 최대주주 합계 행과 배당 항목명에 줄바꿈·전각 공백이 섞여도 알아봅니다.
 - DART 응답의 `list` 나 기업개황 항목이 `null` 이어도 예외가 나지 않습니다.
 - `years="2022"` 를 2년·0년으로 조회하지 않고 `TypeError` 를 냅니다. 숫자로 준 종목코드도 `TypeError` 로 알립니다.
 - 문서: 반기·3분기 손익이 3개월 값이라는 점과 `SharesOutstanding.stlm_dt` 의 실제 형식(YYYY-MM-DD)을 적었습니다.
