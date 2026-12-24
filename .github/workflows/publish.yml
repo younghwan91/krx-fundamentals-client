@@ -15,10 +15,9 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  # 테스트 의존성은 배포 파일을 만드는 체크아웃·환경에 닿지 않게 잡을 나눈다.
+  test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
 
@@ -31,6 +30,18 @@ jobs:
           pip install -e ".[dev]"
           pytest tests/ -q
 
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+
       - name: Check tag matches pyproject version
         run: |
           version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
@@ -39,7 +50,10 @@ jobs:
             exit 1
           fi
 
+      # PIP_CONSTRAINT 는 python -m build 가 만드는 격리 환경의 빌드 백엔드에도 적용된다.
       - name: Build
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/.github/build-constraints.txt
         run: |
           pip install build twine
           python -m build

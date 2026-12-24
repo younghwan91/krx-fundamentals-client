@@ -22,8 +22,7 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 ### 높음
 
 **3. 배포 공급망 마무리: M5 나머지**
-- 효과: PyPI 토큰을 발급받는 잡이 변경 가능한 도구를 받으면 오염된 패키지가 올라갈 수 있습니다. CI 권한과 액션 SHA 는 PR #46 에서 고정했고, 남는 것은 `publish.yml` 의 `pip install build twine` 버전 고정, `commit-identity.yml` 의 `actions/checkout@v7` SHA 고정, 저장소 설정의 `release` environment 필수 리뷰어와 `v*` 태그 보호 규칙입니다. 저장소 설정은 관리자가 합니다.
-- 파일: `.github/workflows/publish.yml`, `.github/workflows/commit-identity.yml`
+- 효과: PyPI 토큰을 발급받는 잡이 변경 가능한 도구를 받으면 오염된 패키지가 올라갈 수 있습니다. CI 권한과 액션 SHA 는 PR #46 에서 고정했고, 빌드 도구 버전 고정과 테스트·빌드 잡 분리도 끝났습니다. 남는 것은 저장소 설정입니다: `release` environment 필수 리뷰어, `v*` 태그 보호 규칙, 필수 체크에 `typecheck`·`test (windows, 3.12)`·`test (3.14)` 추가. 관리자가 합니다.
 
 ### 낮음
 

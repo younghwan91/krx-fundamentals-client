@@ -41,10 +41,10 @@ uvx pre-commit run --all-files    # 전체 파일에 한 번 돌려 봅니다
 
 ## 커밋과 PR
 
-1. `main` 에서 브랜치를 만듭니다(`feat/…`, `fix/…`, `docs/…`).
+1. `develop` 에서 브랜치를 만들고(`feat/…`, `fix/…`, `docs/…`) PR 도 `develop` 으로 엽니다. `main` 은 릴리스만 받습니다.
 2. 커밋 메시지는 **영어 [Conventional Commits](https://www.conventionalcommits.org/)** 입니다(`fix(dart): handle quota error`). 본문에는 왜 바꿨는지 적어 주세요.
 3. 새 동작에는 테스트를 붙이고 위 명령이 통과하는지 확인한 뒤 PR 을 엽니다. 작고 한 가지 일만 하는 PR 이 빨리 머지됩니다.
-4. CI(ruff·mypy·pytest 3.11~3.13)가 통과해야 머지됩니다. 버전과 릴리스 태그는 메인테이너가 정합니다.
+4. CI(ruff·mypy·pytest 3.11~3.14)가 통과해야 머지됩니다. 버전과 릴리스 태그는 메인테이너가 정합니다.
 5. `DartScraper`·`FinancialStatement` 등 공개 API 의 시그니처·필드는 소비자가 있어 바꾸지 않습니다. 필요하면 새 옵션으로 더해 주세요.
 
 ## 이슈

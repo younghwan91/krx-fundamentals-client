@@ -6,7 +6,11 @@
 - `Shareholder.stock_kind`: DART 는 주식 종류마다 행을 따로 주므로 같은 주주의 보통주와 우선주를 구분할 수 있게 했습니다.
 - `DartScraper.fetch_dividends(..., on_status=...)`: 다른 메서드처럼 실패 status 를 받습니다.
 
+- 타입 정보(`py.typed`)를 함께 배포합니다. 사용자 코드에서 mypy 가 이 라이브러리의 타입을 읽습니다.
+- Python 3.14 를 CI 에서 시험합니다.
+
 ### 바뀐 동작
+- 선택 설치 `[pandas]` 의 최저 버전이 2.2.2 입니다(그 아래는 numpy 2 와 함께 import 되지 않습니다).
 - DART 재무제표: 연결과 개별 중 한 벌만 씁니다. 연결에 없는 계정을 개별 값으로 채우지 않고 `None` 으로 둡니다. 연결 행에 값이 하나도 없으면 개별을 씁니다.
 - `get_financials`·`get_dividends`: DART 요청이 실패해 빠진 해를 `UserWarning` 으로 알립니다. CLI `--financials` 는 "찾지 못했습니다" 대신 실패한 연도를 알리고 종료 코드 1 을 냅니다.
 - `fetch_shares_outstanding`: 공시 없음(013)일 때만 다음 보고서로 넘어갑니다. 점검(800)·오류(900) 등에서 3분기 값을 그해 값으로 돌려주지 않습니다.

@@ -263,12 +263,12 @@ CLI 투자지표 경로만 `NaverScraper` 인스턴스 지연을 0.1~0.3초로 �
 - **문서 검사**: `tests/test_readme.py` 가 `README.md`·`README.en.md`·`docs/guide.md` 의 ```` ```python ```` 블록과
   `examples/quickstart.ipynb` 코드 셀을 `ast.parse` 하고 `krx_fundamentals_client` import 이름이 실제로 있는지 본다.
   PyPI 용 README 치환 뒤 상대 링크가 남지 않는지도 본다. `tests/test_social_preview.py` 는 소셜 카드 문구가 README 와 같은지 본다.
-- **`ci.yml`** (main push·PR):
+- **`ci.yml`** (`main`·`develop` push·PR):
   - `lint`: ubuntu, Python 3.12, `pip install ruff==0.16.2`, `ruff check src/ tests/`
-  - `test`: ubuntu × 3.11·3.12·3.13 + windows × 3.12(비 UTF-8 기본 인코딩 회귀), `pip install -e ".[dev]"`, `pytest tests/ -v`.
+  - `test`: ubuntu × 3.11·3.12·3.13·3.14 + windows × 3.12(비 UTF-8 기본 인코딩 회귀), `pip install -e ".[dev]"`, `pytest tests/ -v`.
     잡 이름을 `test (3.11)`·`test (windows, 3.12)` 꼴로 고정한다. 브랜치 규칙의 필수 체크가 이 이름을 본다.
   - `uv lock --check` 와 `ruff format` 은 CI 에서 돌지 않는다.
-- **`publish.yml`** (`v*` 태그 push): `build` 잡이 테스트 → 태그와 `pyproject.toml` 버전 대조 → `python -m build` →
-  `twine check --strict` → 아티팩트 업로드. `publish` 잡이 `release` environment 에서 Trusted Publishing(`id-token: write`,
+- **`publish.yml`** (`v*` 태그 push): `test` 잡이 통과하면 `build` 잡이 태그와 `pyproject.toml` 버전 대조 → `python -m build` →
+  `twine check --strict` → 아티팩트 업로드. 빌드 도구 버전은 `.github/build-constraints.txt` 로 고정한다. `publish` 잡이 `release` environment 에서 Trusted Publishing(`id-token: write`,
   `pypa/gh-action-pypi-publish`)으로 올린다. 빌드 때 `hatch-fancy-pypi-readme` 가 README 상대 경로를 GitHub 절대 URL 로 바꾼다.
 - **`commit-identity.yml`** (모든 push·PR): 소유자 이름으로 찍힌 author·committer 이메일이 허용 목록에 있는지 검사한다.
