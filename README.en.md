@@ -58,7 +58,7 @@ See the [Guide](docs/guide.en.md#quick-start-details) and the [Colab notebook](e
 | [KRX Information Data System](http://data.krx.co.kr) | `KrxScraper` | PER, PBR, market cap, sectors | Whole-market bulk CSV | None (currently blocked) |
 
 - **Unified Pydantic models:** Import `Company`, `FinancialStatement`, `SharesOutstanding`, `InvestmentRatio`, `Dividend`, `Shareholder`, `Executive`, and `SectorOverview` directly from `krx_fundamentals_client` ([`models/schemas.py`](src/krx_fundamentals_client/models/schemas.py)).
-- **Screening and ranking:** `screen_stocks` and `rank_stocks` (`RankingMetric`) are pure functions that filter and sort a `list[InvestmentRatio]` in place.
+- **Screening and ranking:** `screen_stocks` and `rank_stocks` (`RankingMetric`) are pure functions that take a `list[InvestmentRatio]` and return a new filtered or sorted list.
 - **Sync helpers and DataFrames:** `get_ratios`, `get_financials`, and `get_dividends` take a stock name or code without `await`; `to_dataframe` converts results to a pandas DataFrame (with the `[pandas]` extra).
 - **Lightweight, zero-server client:** Two dependencies (`httpx`, `pydantic`); state and storage belong to the caller.
 

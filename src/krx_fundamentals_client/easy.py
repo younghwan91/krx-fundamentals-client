@@ -559,6 +559,8 @@ def get_dividends(stock: str, years: int | Iterable[int], *, api_key: str) -> li
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
         DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 해는 ``e.partial``.
     """
+    if not isinstance(stock, str):
+        raise TypeError(f"종목 하나를 문자열로 주세요(예: '005930'): {stock!r}")
     failures: list[YearFailure] = []
     try:
         return _run(

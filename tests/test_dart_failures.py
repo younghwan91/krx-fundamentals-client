@@ -212,3 +212,5 @@ def test_years_must_be_integers(years):
 def test_stocks_must_be_strings(stocks):
     with pytest.raises(TypeError, match="문자열"):
         easy.get_ratios(stocks)
+    with pytest.raises(TypeError, match="문자열"):
+        easy.get_dividends(stocks, 2023, api_key="k")
