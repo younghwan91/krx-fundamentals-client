@@ -4,8 +4,8 @@
 
 `KrxScraper` 의 공개 메서드(`fetch_investment_ratios`·`fetch_market_cap`·`fetch_listed_shares`·
 `fetch_sectors`·`scrape`)는 차단을 만나면 **`KrxBlockedError`** 를 낸다. 메시지에 차단 방식과
-대안(`NaverScraper`)이 담긴다. 예전처럼 빈 결과가 나오지 않으므로 빈 결과를 "종목 없음"으로
-잘못 읽을 일은 없다.
+대안(`NaverScraper`)이 담긴다. 이는 아래 두 가지 차단 방식에 한한 것이다. 차단 모습이 또 바뀌면 빈 결과가
+나올 수 있고, 지원하지 않는 시장(KONEX)은 요청 없이 빈 리스트를 돌려주므로 빈 결과를 "종목 없음"으로 읽지 않는다.
 
 ```python
 from krx_fundamentals_client import KrxBlockedError, KrxScraper, Market
@@ -23,8 +23,7 @@ except KrxBlockedError:
 OTP 발급은 다시 정상 토큰(44자)을 주지만, CSV 다운로드(`comm/fileDn/download_csv/download.cmd`)가
 **403 Forbidden** 이다. 응답에 Akamai 봇 관리 쿠키(`ak_bmsc`)가 붙는다 — 브라우저가 아닌 요청을
 막는다. 고치기 전 코드는 `BaseScraper._request` 의 재시도(3회, 약 15초) 뒤 `httpx.HTTPStatusError`
-를 그대로 올렸다. 지금은 `_download_csv` 가 401·403 을 `KrxBlockedError` 로 바꾼다(재시도는 그대로라
-예외까지 약 15초 걸린다).
+를 그대로 올렸다. 지금은 403 을 재시도하지 않고, `_download_csv` 가 401·403 을 바로 `KrxBlockedError` 로 바꾼다.
 
 ## 2026-08: OTP 가 `LOGOUT`
 

@@ -21,7 +21,7 @@
 
 [`screening.py`](../src/krx_fundamentals_client/screening.py)의 `screen_stocks`/`rank_stocks`는
 캐시나 상태를 갖지 않는 순수 함수다 — 호출자가 (보통 `NaverScraper.fetch_batch()`나 `get_ratios()`로
-받은) `list[InvestmentRatio]`를 넘기면 그 자리에서 필터링/정렬해 반환한다. 시장 전체를 매번
+받은) `list[InvestmentRatio]`를 넘기면 필터링/정렬한 새 리스트를 반환한다. 시장 전체를 매번
 다시 계산하므로, 반복 조회가 필요하면 호출자가 직접 결과를 보관해 재사용해야 한다.
 
 ## DART 호출 순서

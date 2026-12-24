@@ -24,11 +24,11 @@ DART OpenAPI·네이버 금융·KRX 정보데이터시스템에서 국내 기업
 | `KrxBlockedError(RuntimeError)` | `scrapers/krx.py` | OTP 응답 `LOGOUT`, 또는 OTP·CSV 단계 HTTP 401/403 |
 
 예외가 아닌 실패(공시 없음 `013`, 그 밖의 non-`000` status, 재시도 뒤 네트워크 실패)는 `None`·`[]` 로 돌아간다.
-DART status 를 직접 구분하려면 `fetch_financials`·`fetch_financials_batch`·`fetch_shares_outstanding` 에
+DART status 를 직접 구분하려면 `fetch_financials`·`fetch_financials_batch`·`fetch_shares_outstanding`·`fetch_dividends` 에
 `on_status(status, context)` 콜백을 넘긴다.
 
 주의: `DartKeyError` 는 동기 헬퍼·CLI(`easy.open_dart`)에서만 난다. `DartScraper` 를 직접 쓰면 틀린 키는
-`load_corp_codes()` 가 빈 dict 를 돌려주는 것으로만 드러나고, 이후 모든 조회가 `None` 이다.
+`load_corp_codes()` 가 빈 dict 를 돌려주고 이후 모든 조회가 `None` 이다. 까닭은 경고 로그와 `on_status`(예: `010`)로 알린다.
 
 ## 2. 데이터 흐름
 
@@ -36,7 +36,7 @@ DART status 를 직접 구분하려면 `fetch_financials`·`fetch_financials_bat
 출력(Pydantic 모델 → `to_dataframe` 또는 CLI 표·CSV·JSON).
 
 이름 해석은 두 가지다. `easy.resolve_ticker` 는 엄격하다(정확히 같은 이름 → 검색 결과 1건 → 아니면 `StockNotFoundError`).
-`cli.resolve` 는 너그럽다(정확히 같은 이름, 없으면 첫 결과). 둘 다 `is_ticker`(`^[0-9A-Z]{6}$`)면 검색하지 않는다.
+`cli.resolve` 는 너그럽다(정확히 같은 이름, 없으면 첫 결과). 둘 다 `is_ticker`(`\d[0-9A-Z]{5}`, 첫 글자는 숫자)면 검색하지 않는다.
 
 ### CLI 투자지표 (`krx-fundamentals 삼성전자 000660 [--json|--csv] [--sort ...]`)
 
@@ -59,9 +59,11 @@ cli.main ─ _years_arg (MIN~MAX_FINANCIAL_YEARS, 1~10) ─ CliSettings.from_env
   └ asyncio.run(run_financials)
       ├ NaverScraper ─ easy.resolve_ticker (StockNotFoundError → stderr, 그 종목 건너뜀)
       ├ easy.open_dart(api_key) ─ DartScraper.load_corp_codes   (DartKeyError·DartQuotaExceededError → 1)
-      ├ DartScraper.fetch_financials(code, y)  for y in range(올해-N, 올해)
+      ├ easy.fetch_financials_by_year(dart, codes, range(올해-N, 올해)) ─ 연도마다 fetch_financials_batch 한 번
       └ render_financials (연도·매출액·영업이익·순이익·부채비율) | print_models(FinancialStatement, json|csv)
 ```
+
+종료 코드: 받을 것을 다 받았으면 0. 키 오류·일한도 소진·실패한 요청이 있거나 보일 것이 없으면 1(받은 만큼은 출력한다)
 
 부채비율은 CLI 에서 `debt_ratio(fs)` = 부채총계 / 자본총계 × 100 으로 계산한다(자본 0 이하면 `None`).
 
@@ -77,13 +79,13 @@ get_ratios ─ _as_list ─ _run(_ratios(...))
 ### `easy.get_financials(stock, years, api_key=...)` / `get_dividends`
 
 ```text
-get_financials ─ _as_years ─ _run(_dart_by_year(stock, years, api_key, fetch))
-  _dart_by_year
-    ├ 키가 비면 open_dart 로 네트워크 전에 DartKeyError
-    ├ NaverScraper ─ resolve_ticker ─ close
-    ├ open_dart(api_key) ─ DartScraper.load_corp_codes (빈 매핑 → DartKeyError)
-    ├ fetch(dart, ticker, y) for y in years   (fetch_financials(report_type=...) | fetch_dividends)
-    └ close; None 인 해는 뺀다
+get_financials ─ _as_list, _as_years ─ _run(_financials(stocks, years, api_key, report_type, failures))
+get_dividends  ─ _as_years           ─ _run(_dart_by_year(stock, years, api_key, fetch, failures))
+  ├ _open_for: 키가 비면 네트워크 전에 DartKeyError ─ NaverScraper ─ resolve_ticker ─ close
+  │            ─ open_dart(api_key) ─ DartScraper.load_corp_codes (빈 매핑 → DartKeyError)
+  ├ get_financials: fetch_financials_by_year ─ 연도마다 fetch_financials_batch(tickers, y) 한 번
+  │ get_dividends:  fetch_dividends(ticker, y) for y in years
+  └ close; 공시가 없는 해는 빠지고, 요청이 실패한 해는 failures 에 모아 UserWarning
 ```
 
 ### 스크레이퍼 직접 호출 (async)
@@ -116,8 +118,7 @@ config   ──► (표준 라이브러리만. 패키지 안 모듈을 import �
 ```
 
 `models/__init__.py`·`scrapers/__init__.py` 는 비어 있다. 외부 런타임 의존은 `httpx`·`pydantic` 이고, 표준 라이브러리
-`zipfile`·`xml.etree`(corpCode)·`csv`(KRX)·`re`(네이버 표시 문자열)로 파싱한다. `pyproject.toml` 이 선언한
-`beautifulsoup4`·`lxml` 은 현재 어느 모듈도 import 하지 않는다.
+`zipfile`·`xml.etree`(corpCode)·`csv`(KRX)·`re`(네이버 표시 문자열)로 파싱한다.
 
 ### 공통 HTTP 경로 (`scrapers/base.py`)
 
@@ -125,9 +126,10 @@ config   ──► (표준 라이브러리만. 패키지 안 모듈을 import �
 BaseScraper.fetch(url) | fetch_post(url) ─ _request(method)
   ├ get_client(): httpx.AsyncClient(timeout, User-Agent=USER_AGENTS 중 무작위, follow_redirects=True), 재사용
   └ for attempt in 1..max_retries:
-        _throttle()  (random.uniform(min_delay, max_delay) 초 대기)
-        client.request ─ raise_for_status
-        5xx·408·429·RequestError → 2**attempt + random() 초 대기 후 재시도 (마지막 시도 뒤에는 기다리지 않는다)
+        _throttle()  (random.uniform(min_delay, max_delay) 초 대기. fetch_batch 안이면 _Pacer 로 출발 간격을 맞춘다)
+        client.request ─ _raise_for_status (예외 문구의 DART 키를 가린다)
+        5xx·408·429·RequestError → 2**attempt + random() 초(429·503 에 Retry-After 가 오면 그 시간, 최대 60초)
+                                    대기 후 재시도 (마지막 시도 뒤에는 기다리지 않는다)
     그 밖의 4xx 는 바로, 마지막 시도의 예외는 그대로 올린다. 로그에는 URL 대신 describe_http_error(e) 를 적는다
 ```
 
@@ -138,10 +140,12 @@ DartScraper.fetch_financials(ticker, year, report_type, on_status)
   ├ _require_corp_code ─ _check_api_key ─ _get_corp_code ─ (잠금 안에서, _corp_map_due 면) load_corp_codes
   ├ fetch(base_url/fnlttSinglAcnt.json, crtfc_key·corp_code·bsns_year·reprt_code=REPORT_CODE[...])
   ├ _check_response(data, context, on_status)   020 → DartQuotaExceededError, 그 밖 non-000 → None
-  ├ _parse_financial_rows(list)  ACCOUNT_MAP 으로 계정명 → 필드, 연결(CFS) 우선, frmtrm_amount → *_prior, _calc_yoy → *_yoy
-  └ _build_financial_statement → FinancialStatement
+  └ _build_financial_statement(list) → FinancialStatement (currency 는 고른 행의 통화)
+      ├ _select_statement_rows  연결(CFS)에 값이 있으면 연결만, 없으면 개별(OFS)만
+      └ _parse_financial_rows   ACCOUNT_MAP 으로 계정명 → 필드, frmtrm_amount → *_prior, _calc_yoy → *_yoy
 fetch_financials_batch: MULTI_BATCH_SIZE(100) 단위로 fnlttMultiAcnt.json, corp_code 별로 묶어 같은 파서
 fetch_shares_outstanding: SHARES_REPORT_FALLBACK(사업→3분기→반기→1분기) 순으로 stockTotqySttus.json ─ _parse_shares_outstanding
+  (공시 없음 013 이거나 보통주 행을 못 정하면 다음 보고서, 요청 실패·다른 오류 status 면 None)
 fetch_dividends: alotMatter.json(reprt_code 11011) ─ _parse_dividend_rows ─ _dividend_row_value
 ```
 
@@ -206,8 +210,10 @@ DART·KRX 프로토콜 표(`REPORT_CODE`·`ACCOUNT_MAP`·`CORP_CLS_TO_MARKET`·`
 넘기면 네 값을 인스턴스 속성으로 덮어쓴다. 만든 뒤 속성을 직접 바꿔도 된다(`naver.min_delay = 0.1`). 어느 쪽이든
 클래스 기본값은 그대로고, `scraper.http_config` 가 지금 적용값을 `HttpConfig` 로 돌려준다.
 
-요청마다 앞에 `uniform(min_delay, max_delay)` 초를 쉬고, 실패하면 `2**attempt + random()` 초(약 2·4·8초)를 쉰다.
-CLI 투자지표 경로만 `NaverScraper` 인스턴스 지연을 0.1~0.3초로 줄인다. 요청은 순차이며 동시성 제한 장치는 없다.
+요청마다 앞에 `uniform(min_delay, max_delay)` 초를 쉬고, 실패하면 `2**attempt + random()` 초(기본 3회 시도면 약 2·4초)를 쉰다.
+429·503 에 초 단위 `Retry-After` 가 오면 대신 그 시간(최대 60초)을 쉰다. CLI 투자지표 경로만 `NaverScraper` 인스턴스 지연을
+0.1~0.3초로 줄인다. 요청은 기본이 순차이고, `NaverScraper.fetch_batch(concurrency=...)` 만 여러 종목을 함께 진행한다
+(요청 시작 간격은 `min_delay` 이상으로 유지).
 
 ### 데이터베이스·파일시스템
 
@@ -233,7 +239,7 @@ CLI 투자지표 경로만 `NaverScraper` 인스턴스 지연을 0.1~0.3초로 �
 | 이름 | 모듈 | 용도 |
 |---|---|---|
 | `get_ratios` | `easy` | 종목명·코드 → `list[InvestmentRatio]` (동기, 네이버, 키 불필요) |
-| `get_financials` | `easy` | 종목 하나·연도들 → `list[FinancialStatement]` (동기, DART) |
+| `get_financials` | `easy` | 종목 하나 또는 여러 개·연도들 → `list[FinancialStatement]` (동기, DART) |
 | `get_dividends` | `easy` | 종목 하나·연도들 → `list[Dividend]` (동기, DART) |
 | `StockNotFoundError` | `easy` | 종목명을 하나로 정하지 못함 |
 | `DartKeyError` | `easy` | DART 키가 비었거나 틀림 |
