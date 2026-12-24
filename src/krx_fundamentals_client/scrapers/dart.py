@@ -533,12 +533,13 @@ class DartScraper(BaseScraper):
             on_status: 000이 아닌 status 를 받을 콜백 ``(status, context)``.
 
         Returns:
-            정상(000)이면 True. 그 밖의 status 는 경고 로그를 남기고 False.
+            정상(000)이면 True. 그 밖의 status 는 경고 로그를 남기고 False. status 가
+            없거나 비었으면 :data:`INVALID_JSON_STATUS` 로 본다.
 
         Raises:
             DartQuotaExceededError: status 가 020(일한도 소진)일 때.
         """
-        status = data.get("status", "")
+        status = data.get("status") or INVALID_JSON_STATUS  # status 없는 JSON 은 DART 응답이 아니다
         if status == "000":
             return True
         if on_status is not None:

@@ -163,6 +163,34 @@ def test_get_dividends_warns_about_failed_years(monkeypatch):
         assert easy.get_dividends("005930", 2023, api_key="k") == []
 
 
+def test_each_stock_gets_its_own_warning(monkeypatch):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        for stock in ("005930", "000660"):
+            scraper = _scraper(_json({"status": "800"}), corp_map={"005930": "A", "000660": "B"})
+            scraper._corp_map_loaded_at = datetime.now()
+            monkeypatch.setattr(easy, "DartScraper", lambda api_key, s=scraper: s)
+            assert easy.get_dividends(stock, 2023, api_key="k") == []
+    assert [str(w.message).split(":")[0] for w in caught] == ["005930", "000660"]
+
+
+def test_failed_years_are_reported_even_when_quota_runs_out_later(monkeypatch):
+    quota = _json({"status": "020"})
+    for call in (easy.get_financials, easy.get_dividends):
+        _open(monkeypatch, httpx.ConnectError("down"), quota)
+        with pytest.warns(UserWarning, match=r"2021\(transport\)$"):
+            with pytest.raises(DartQuotaExceededError):
+                call("005930", [2021, 2022], api_key="k")
+
+
+@pytest.mark.parametrize("payload", [{"message": "x"}, {"status": ""}, {"status": None}])
+async def test_missing_status_is_reported_as_invalid_json(payload):
+    scraper = _scraper(_json(payload), corp_map=KNOWN)
+    seen: list[str] = []
+    await scraper.fetch_financials_batch(["005930"], 2024, on_status=lambda s, c: seen.append(s))
+    assert seen == [dart_module.INVALID_JSON_STATUS]
+
+
 def test_missing_filing_does_not_warn(monkeypatch):
     _open(monkeypatch, _json({"status": "013"}), _json({"status": "013"}))
     with warnings.catch_warnings():

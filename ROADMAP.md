@@ -80,4 +80,4 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 
 - 낮음 9·10·12, 배치 결과 모델, KRX 대안 검토.
 
-**버전 정책.** 1.0 전까지 minor 는 깨지는 변경을 담을 수 있지만 반드시 한 릴리스 앞서 `DeprecationWarning` 으로 예고하고, patch 는 고침만 담습니다. quant-airflow 는 아직 `@main` 을 설치하므로 main 에 머지한 것이 다음 이미지에 바로 들어갑니다. 위 여섯 이름을 건드리는 PR 은 quant-airflow 쪽을 확인한 뒤 머지합니다. PyPI 배포 뒤에는 quant-airflow 도 버전을 고정해 받기를 권합니다.
+**버전 정책.** 1.0 전까지 minor 는 깨지는 변경을 담을 수 있지만 반드시 한 릴리스 앞서 `DeprecationWarning` 으로 예고하고, patch 는 고침만 담습니다. quant-airflow 는 커밋을 고정해 설치하므로 그쪽 핀을 올릴 때 새 코드가 들어갑니다. 위 여섯 이름을 건드리는 PR 은 quant-airflow 쪽을 확인한 뒤 머지합니다. PyPI 배포 뒤에는 quant-airflow 도 버전을 고정해 받기를 권합니다.
