@@ -100,7 +100,9 @@ ACCOUNT_MAP: dict[str, str] = {
     "당기순이익": "net_income",
     "당기순이익(손실)": "net_income",
     "분기순이익": "net_income",
+    "분기순이익(손실)": "net_income",
     "반기순이익": "net_income",
+    "반기순이익(손실)": "net_income",
     "자산총계": "total_assets",
     "부채총계": "total_liabilities",
     "자본총계": "total_equity",
@@ -152,17 +154,40 @@ def _calc_yoy(current: float | None, prior: float | None) -> float | None:
     return (current - prior) / abs(prior) * 100
 
 
-def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]:
-    """fnlttSinglAcnt/fnlttMultiAcnt 응답의 한 종목분 ``list`` 행을 필드별로 뽑는다.
+def _account_field(row: dict[str, Any]) -> str | None:
+    """행의 계정명을 :data:`ACCOUNT_MAP` 의 필드명으로 바꾼다. 매핑에 없으면 None."""
+    return ACCOUNT_MAP.get((row.get("account_nm") or "").strip())
 
-    CFS(연결) 값이 이미 있으면 OFS(개별)로 덮어쓰지 않는다 — 같은 계정이
-    연결·개별 두 벌로 오는 경우 연결을 우선한다. :data:`YOY_FIELDS`에 해당하는
-    항목은 같은 행의 ``frmtrm_amount``(전년동기)도 함께 뽑아 ``{field}_prior``로
-    담고, 이를 바탕으로 ``{field}_yoy``(%)도 계산해 넣는다.
+
+def _select_statement_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """한 종목분 행에서 연결(CFS)·개별(OFS) 중 한 벌만 고른다.
+
+    계정마다 따로 고르면 연결에 없는 계정이 개별 값으로 채워져, 연결 영업이익과
+    개별 매출이 한 재무제표에 섞인다. 그래서 한 벌을 통째로 고른다.
 
     Args:
-        rows: 한 종목의 응답 행 목록. 계정명은 :data:`ACCOUNT_MAP` 으로 필드에 잇고,
-            매핑에 없는 계정은 건너뛴다.
+        rows: 한 종목의 응답 행 목록.
+
+    Returns:
+        :data:`ACCOUNT_MAP` 에 있는 계정의 행. 연결 행에 값이 하나라도 있으면 연결만,
+        없으면 개별만 담는다.
+    """
+    mapped = [row for row in rows if _account_field(row)]
+    consolidated = [row for row in mapped if row.get("fs_div") != "OFS"]
+    if any(parse_float(row.get("thstrm_amount")) is not None for row in consolidated):
+        return consolidated
+    return [row for row in mapped if row.get("fs_div") == "OFS"]
+
+
+def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]:
+    """:func:`_select_statement_rows` 가 고른 행을 필드별 값으로 바꾼다.
+
+    한 필드로 가는 계정이 둘 이상이면(``매출액`` 과 ``영업수익``) 값이 있는 첫 행을
+    쓴다. :data:`YOY_FIELDS` 에 해당하는 항목은 같은 행의 ``frmtrm_amount``(전년동기)도
+    함께 뽑아 ``{field}_prior`` 로 담고, 이를 바탕으로 ``{field}_yoy``(%)도 계산해 넣는다.
+
+    Args:
+        rows: 연결·개별 중 한 벌의 행 목록.
 
     Returns:
         필드명 → 당기 값(``thstrm_amount``) 딕셔너리. ``{field}_prior``·``{field}_yoy``
@@ -170,14 +195,13 @@ def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]
     """
     values: dict[str, float | None] = {}
     for row in rows:
-        fs_div = row.get("fs_div", "")
-        account_nm = row.get("account_nm", "").strip()
-        field = ACCOUNT_MAP.get(account_nm)
+        field = _account_field(row)
         if not field:
             continue
-        if field in values and fs_div == "OFS":
+        amount = parse_float(row.get("thstrm_amount"))
+        if field in values and (values[field] is not None or amount is None):
             continue
-        values[field] = parse_float(row.get("thstrm_amount"))
+        values[field] = amount
         if field in YOY_FIELDS:
             values[f"{field}_prior"] = parse_float(row.get("frmtrm_amount"))
     for field in YOY_FIELDS:
@@ -186,23 +210,28 @@ def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]
 
 
 def _build_financial_statement(
-    ticker: str, year: int, report_type: ReportType, values: dict[str, float | None],
+    ticker: str, year: int, report_type: ReportType, rows: list[dict[str, Any]],
 ) -> FinancialStatement:
-    """``_parse_financial_rows``의 결과를 :class:`FinancialStatement`로 조립한다.
+    """한 종목분 응답 행을 :class:`FinancialStatement`로 조립한다.
 
     Args:
         ticker: 종목코드(6자리).
         year: 사업연도.
         report_type: 보고서 종류.
-        values: :func:`_parse_financial_rows` 가 돌려준 필드별 값. 없는 키는 None 이다.
+        rows: fnlttSinglAcnt/fnlttMultiAcnt 응답의 한 종목분 ``list`` 행.
 
     Returns:
-        조립한 재무제표.
+        조립한 재무제표. 찾지 못한 계정은 None 이고, 통화는 쓴 행의 ``currency``
+        (없으면 ``"KRW"``)다.
     """
+    selected = _select_statement_rows(rows)
+    values = _parse_financial_rows(selected)
+    currencies = ((row.get("currency") or "").strip().upper() for row in selected)
     return FinancialStatement(
         ticker=ticker,
         year=year,
         report_type=report_type,
+        currency=next((c for c in currencies if c), "KRW"),
         revenue=values.get("revenue"),
         operating_income=values.get("operating_income"),
         net_income=values.get("net_income"),
@@ -269,6 +298,16 @@ def _parse_dividend_rows(items: list[dict[str, Any]]) -> dict[str, Any]:
         "total_dividends": _dividend_row_value(items, "현금배당금총액"),
         "stlm_dt": stlm_dt,
     }
+
+
+def _is_registered_executive(label: str | None) -> bool:
+    """exctvSttus ``rgist_exctv_at`` 이 등기임원을 뜻하는지 본다.
+
+    회사에 따라 ``등기임원`` 대신 ``사내이사``·``사외이사``·``감사`` 처럼 직책을 적는다.
+    모두 등기해야 하는 자리라 ``미등기``·``비등기`` 와 빈 값·``-`` 만 아니라고 본다.
+    """
+    text = "".join((label or "").split())
+    return text not in ("", "-") and not text.startswith(("미등기", "비등기"))
 
 
 #: stockTotqySttus ``se`` 가 이 말을 담으면(공백 제거 뒤) 보통주 후보가 아니다 — 먼저 본다.
@@ -807,8 +846,7 @@ class DartScraper(BaseScraper):
         if data is None:
             return None
 
-        values = _parse_financial_rows(data.get("list", []))
-        return _build_financial_statement(ticker, year, report_type, values)
+        return _build_financial_statement(ticker, year, report_type, data.get("list", []))
 
     async def fetch_financials_batch(
         self,
@@ -888,8 +926,7 @@ class DartScraper(BaseScraper):
                 rows = by_corp.get(corp_code)
                 if not rows:
                     continue
-                values = _parse_financial_rows(rows)
-                result[ticker] = _build_financial_statement(ticker, year, report_type, values)
+                result[ticker] = _build_financial_statement(ticker, year, report_type, rows)
 
         return result
 
@@ -993,6 +1030,8 @@ class DartScraper(BaseScraper):
         """``hyslrSttus.json`` 으로 사업보고서의 최대주주·특수관계인 현황을 가져온다.
 
         이름이 빈 행은 건너뛴다. 보유주식수·지분율을 읽지 못하면 0 으로 둔다.
+        DART 는 주식 종류마다 행을 따로 주므로 한 사람이 여러 번 나올 수 있다.
+        지분율을 더하기 전에 ``stock_kind`` 로 거른다.
 
         Args:
             ticker: 종목코드(6자리).
@@ -1020,6 +1059,7 @@ class DartScraper(BaseScraper):
                 Shareholder(
                     ticker=ticker,
                     name=name,
+                    stock_kind=(item.get("stock_knd") or "").strip(),
                     shares=parse_int(item.get("trmend_posesn_stock_co"), default=0),
                     ownership_pct=parse_float(item.get("trmend_posesn_stock_qota_rt")) or 0.0,
                     report_date=f"{year}",
@@ -1034,8 +1074,8 @@ class DartScraper(BaseScraper):
     async def fetch_executives(self, ticker: str, year: int) -> list[Executive]:
         """``exctvSttus.json`` 으로 사업보고서의 임원 현황을 가져온다.
 
-        이름이 빈 행은 건너뛴다. ``rgist_exctv_at`` 이 ``"등기임원"`` 이면
-        등기임원으로 본다.
+        이름이 빈 행은 건너뛴다. 등기 여부는 ``rgist_exctv_at`` 으로 정한다
+        (:func:`_is_registered_executive`).
 
         Args:
             ticker: 종목코드(6자리).
@@ -1058,17 +1098,16 @@ class DartScraper(BaseScraper):
             name = (item.get("nm") or "").strip()
             if not name:
                 continue
-            registered_raw = (item.get("rgist_exctv_at") or "").strip()
             results.append(
                 Executive(
                     ticker=ticker,
                     name=name,
-                    birth_year=item.get("birth_ym", ""),
-                    gender=item.get("sexdstn", ""),
-                    position=item.get("ofcps", ""),
-                    role=item.get("main_work", ""),
-                    tenure=item.get("term_end_on", ""),
-                    is_registered=registered_raw == "등기임원",
+                    birth_year=item.get("birth_ym") or "",
+                    gender=item.get("sexdstn") or "",
+                    position=item.get("ofcps") or "",
+                    role=item.get("chrg_job") or "",
+                    tenure=item.get("hffc_pd") or "",
+                    is_registered=_is_registered_executive(item.get("rgist_exctv_at")),
                 )
             )
         return results

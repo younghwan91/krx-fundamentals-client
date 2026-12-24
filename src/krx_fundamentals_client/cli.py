@@ -382,6 +382,21 @@ def _won(value: float | None) -> str:
     return "-" if value is None else _krw_eok(value / 1e8)
 
 
+def _amount(value: float | None, currency: str) -> str:
+    """재무제표 금액을 통화에 맞게 쓴다.
+
+    Args:
+        value: ``currency`` 통화의 금액.
+        currency: ``FinancialStatement.currency``.
+
+    Returns:
+        원화면 :func:`_won` 꼴, 외화면 ``"4,551,000,000 USD"`` 꼴. 값이 없으면 ``"-"``.
+    """
+    if value is None or currency == "KRW":
+        return _won(value)
+    return f"{value:,.0f} {currency}"
+
+
 def debt_ratio(fs: FinancialStatement) -> float | None:
     """부채비율(%) = 부채총계 / 자본총계 × 100 을 계산한다.
 
@@ -398,9 +413,9 @@ def debt_ratio(fs: FinancialStatement) -> float | None:
 
 FIN_COLUMNS: list[tuple[str, Callable[[FinancialStatement], str]]] = [
     ("연도", lambda f: str(f.year)),
-    ("매출액", lambda f: _won(f.revenue)),
-    ("영업이익", lambda f: _won(f.operating_income)),
-    ("순이익", lambda f: _won(f.net_income)),
+    ("매출액", lambda f: _amount(f.revenue, f.currency)),
+    ("영업이익", lambda f: _amount(f.operating_income, f.currency)),
+    ("순이익", lambda f: _amount(f.net_income, f.currency)),
     ("부채비율", lambda f: _num(debt_ratio(f), "%")),
 ]
 

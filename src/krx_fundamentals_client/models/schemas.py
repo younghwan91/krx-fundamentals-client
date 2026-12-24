@@ -115,13 +115,18 @@ class Company(BaseModel):
 class FinancialStatement(BaseModel):
     """DART 단일회사 주요계정으로 만든 재무제표 요약 (연결 우선, 없으면 개별).
 
-    금액 필드는 모두 원 단위다.
+    한 재무제표 안에서 연결과 개별을 섞지 않는다. 연결 재무제표에 없는 계정은 None 이다.
+    금액 필드는 ``currency`` 통화의 기본 단위다(``"KRW"`` 면 원). 외화로 공시하는 회사는
+    원화가 아니므로 다른 회사와 비교하거나 더하기 전에 ``currency`` 를 본다.
+
+    반기·3분기 보고서의 손익(매출액·영업이익·당기순이익)은 연초부터의 누적이 아니라
+    그 분기 3개월 값이고, ``*_prior`` 는 전년 같은 분기 값이다.
 
     Attributes:
         ticker: 종목코드 (6자리).
         year: 사업연도.
         report_type: 보고서 종류.
-        currency: 통화 (기본 ``"KRW"``).
+        currency: DART 가 행에 적은 통화 (없으면 ``"KRW"``).
         revenue: 매출액.
         operating_income: 영업이익.
         net_income: 당기순이익.
@@ -171,7 +176,8 @@ class SharesOutstanding(BaseModel):
         year: 사업연도.
         shares_outstanding: 발행주식총수 (보통주, ``istc_totqy``, 주).
         report_type: 실제로 값을 얻어낸 보고서 (사업→3분기→반기→1분기 폴백).
-        stlm_dt: 기준일 (해당 수치가 가리키는 시점, YYYYMMDD).
+        stlm_dt: 기준일 (해당 수치가 가리키는 시점). DART 원문 그대로 YYYY-MM-DD 이며
+            ``knowledge_date`` 와 형식이 다르다.
         knowledge_date: 공시 접수일 (그 값을 알게 된 시점, ``rcept_no`` 앞 8자리
             YYYYMMDD).
         collected_at: 모델을 만든 시각.
@@ -181,7 +187,7 @@ class SharesOutstanding(BaseModel):
     year: int
     shares_outstanding: int = 0  # 발행주식총수(보통주, istc_totqy)
     report_type: ReportType | None = None  # 실제로 값을 얻어낸 보고서 (사업→3분기→반기→1분기 폴백)
-    stlm_dt: str = ""  # 기준일 (해당 수치가 가리키는 시점, YYYYMMDD)
+    stlm_dt: str = ""  # 기준일 (해당 수치가 가리키는 시점, DART 원문 YYYY-MM-DD)
     knowledge_date: str = ""  # 공시 접수일 (그 값을 알게 된 시점, rcept_no 앞 8자리 YYYYMMDD)
     collected_at: datetime = Field(default_factory=datetime.now)
 
@@ -282,11 +288,12 @@ class Dividend(BaseModel):
 
 
 class Shareholder(BaseModel):
-    """DART 최대주주 현황의 주주 한 명.
+    """DART 최대주주 현황의 한 행 (주주 한 명의 주식 한 종류).
 
     Attributes:
         ticker: 종목코드 (6자리).
         name: 주주명.
+        stock_kind: 주식 종류 (DART ``stock_knd`` 그대로, 예: ``"보통주"``).
         shares: 보유 주식수 (기말).
         ownership_pct: 지분율 (%).
         change_shares: 증감 주식수. 현재 어느 스크레이퍼도 채우지 않는다.
@@ -296,6 +303,7 @@ class Shareholder(BaseModel):
 
     ticker: str
     name: str  # 주주명
+    stock_kind: str = ""  # 주식 종류 (보통주·우선주 등)
     shares: int = 0  # 보유 주식수
     ownership_pct: float = 0.0  # 지분율 (%)
     change_shares: int = 0  # 증감
@@ -316,7 +324,7 @@ class Executive(BaseModel):
         gender: 성별.
         position: 직위.
         role: 담당업무.
-        tenure: 재임기간 (DART ``term_end_on`` 그대로).
+        tenure: 재직기간 (DART ``hffc_pd`` 그대로).
         is_registered: 등기임원 여부.
         collected_at: 모델을 만든 시각.
     """
@@ -327,7 +335,7 @@ class Executive(BaseModel):
     gender: str = ""
     position: str = ""  # 직위
     role: str = ""  # 담당업무
-    tenure: str = ""  # 재임기간
+    tenure: str = ""  # 재직기간
     is_registered: bool = False  # 등기임원 여부
     collected_at: datetime = Field(default_factory=datetime.now)
 

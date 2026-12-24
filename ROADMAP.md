@@ -40,7 +40,7 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 - 파일: `scrapers/base.py`, `dart.py`, `naver.py`, `krx.py`
 
 **12. 데이터 정확성 실응답 확인: L17**
-- 효과: `FinancialStatement.currency` 가 DART 행의 통화와 상관없이 늘 `"KRW"` 이고, 분기 보고서 `*_yoy` 의 비교 기간과 `SectorOverview.total_market_cap` 단위가 실응답으로 확인되지 않았습니다. 실 DART 호출이 필요해 관리자 확인 뒤 표본 응답을 픽스처로 남기고 고칩니다.
+- 효과: 분기 보고서 `*_yoy` 의 비교 기간과 `SectorOverview.total_market_cap` 단위가 실응답으로 확인되지 않았습니다. 실 DART 호출이 필요해 관리자 확인 뒤 표본 응답을 픽스처로 남기고 고칩니다.
 - 파일: `scrapers/dart.py`, `scrapers/krx.py`, `models/schemas.py`
 
 **제외한 항목**
