@@ -17,7 +17,7 @@ import sys
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import NamedTuple, TextIO
 
 from pydantic import BaseModel
@@ -366,7 +366,8 @@ async def run(
         ratios = sort_ratios(ratios, sort)
     if fmt == "table":
         print(render_table(ratios, ascii_only))
-        print("\n출처: 네이버 증권 · 투자 판단의 근거가 아닌 참고용 수치입니다.")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        print(f"\n출처: 네이버 증권({now} 조회) · 투자 판단의 근거가 아닌 참고용 수치입니다.")
     else:
         print_models(ratios, InvestmentRatio, fmt)
     return 0
@@ -444,6 +445,22 @@ def render_financials(
     return "\n".join([title, lines[0], rule, *lines[1:]])
 
 
+def unfiled_note(today: date, years: set[int]) -> str | None:
+    """작년 재무제표가 없는 까닭이 제출 전이기 때문일 수 있으면 그 안내를 돌려준다.
+
+    Args:
+        today: 오늘 날짜. 12월 결산법인의 사업보고서 기한이 3월 말이라 1~3월에만 안내한다.
+        years: 모든 종목에서 받은 사업연도.
+
+    Returns:
+        안내 문장. 작년 것을 받았거나 4월 이후면 None.
+    """
+    last = today.year - 1
+    if today.month > 3 or last in years:
+        return None
+    return f"{last}년 사업보고서는 보통 {today.year}년 3월 말까지 나옵니다. 아직 없을 수 있습니다."
+
+
 async def run_financials(
     queries: Sequence[str], years: int, api_key: str, fmt: str = "table", ascii_only: bool = False
 ) -> int:
@@ -465,7 +482,8 @@ async def run_financials(
         종료 코드. 받을 것을 다 받았으면 0. 키 오류·일한도 소진·실패한 요청이 있거나 보일 것이
         없으면 1(받은 만큼은 출력한다).
     """
-    this_year = date.today().year
+    today = date.today()
+    this_year = today.year
     span = range(this_year - years, this_year)  # 올해 사업보고서는 내년 3월에 나온다
     naver = NaverScraper()
 
@@ -512,6 +530,8 @@ async def run_financials(
             if not sts:
                 missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
                 print(missing, file=sys.stderr)
+        if note := unfiled_note(today, {fs.year for fs in statements}):
+            print(note, file=sys.stderr)
     found = [f for f in found if f[2]]
     if found:
         if fmt != "table":
@@ -556,8 +576,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("stocks", nargs="+", metavar="종목", help="종목명 또는 6자리 종목코드")
     out = parser.add_mutually_exclusive_group()
-    out.add_argument("--json", action="store_true", help="표 대신 JSON 으로")
-    out.add_argument("--csv", action="store_true", help="표 대신 CSV 로 (예: --csv > out.csv)")
+    out.add_argument("--json", action="store_true", help="표 대신 JSON 으로 (market_cap 은 억원)")
+    out.add_argument(
+        "--csv",
+        action="store_true",
+        help="표 대신 CSV 로 (예: --csv > out.csv, market_cap 은 억원)",
+    )
     parser.add_argument(
         "--sort",
         choices=sorted(SORT_KEYS),

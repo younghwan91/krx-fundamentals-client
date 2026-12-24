@@ -12,9 +12,8 @@ DART/네이버 스크레이퍼를 직접 호출해 한 종목의 기업 개황, 
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 
-from _display import print_header, require_dart_api_key
+from _display import latest_filed_year, open_dart_or_exit, print_header, require_dart_api_key
 
 from krx_fundamentals_client import DartScraper, NaverScraper
 
@@ -46,12 +45,13 @@ async def show_financials(dart: DartScraper, ticker: str, year: int) -> None:
     if stmt is None:
         print("  데이터 없음")
         return
+    unit = "원" if stmt.currency == "KRW" else f" {stmt.currency}"
     if stmt.revenue is not None:
-        print(f"  매출액:     {stmt.revenue:>15,.0f}")
+        print(f"  매출액:     {stmt.revenue:>15,.0f}{unit}")
     if stmt.operating_income is not None:
-        print(f"  영업이익:   {stmt.operating_income:>15,.0f}")
+        print(f"  영업이익:   {stmt.operating_income:>15,.0f}{unit}")
     if stmt.net_income is not None:
-        print(f"  당기순이익: {stmt.net_income:>15,.0f}")
+        print(f"  당기순이익: {stmt.net_income:>15,.0f}{unit}")
 
 
 async def show_ratios(naver: NaverScraper, ticker: str) -> None:
@@ -100,8 +100,8 @@ async def show_shareholders(dart: DartScraper, ticker: str, year: int) -> None:
 async def main() -> None:
     api_key = require_dart_api_key()
 
-    year = datetime.now().year - 1  # 최신 확정 사업연도
-    dart = DartScraper(api_key=api_key)
+    year = latest_filed_year()
+    dart = await open_dart_or_exit(api_key)
     naver = NaverScraper()
 
     print("🇰🇷 krx-fundamentals-client - 기본 사용 예제")

@@ -299,7 +299,10 @@ class NaverScraper(BaseScraper):
 
         Raises:
             ValueError: ``concurrency`` 가 1 미만일 때.
+            TypeError: ``tickers`` 가 목록이 아니라 문자열 하나일 때.
         """
+        if isinstance(tickers, str):
+            raise TypeError(f"종목코드 목록을 주세요(예: ['005930']): {tickers!r}")
         if concurrency < 1:
             raise ValueError(f"concurrency must be >= 1, got {concurrency}")
         total = len(tickers)

@@ -116,6 +116,9 @@ def rank_stocks(
 
     Returns:
         기준 지표 값이 있는 종목만 정렬한 새 리스트.
+
+    Raises:
+        ValueError: ``metric`` 이 ``RankingMetric`` 값이 아닐 때(문자열은 ``"per"`` 처럼 소문자).
     """
-    value = attrgetter(_RANKING_ATTR.get(metric, "market_cap"))
+    value = attrgetter(_RANKING_ATTR.get(RankingMetric(metric), "market_cap"))
     return sorted((r for r in ratios if value(r) is not None), key=value, reverse=not ascending)

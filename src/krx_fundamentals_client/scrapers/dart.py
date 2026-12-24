@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import warnings
 import xml.etree.ElementTree as ET
 import zipfile
@@ -61,6 +62,10 @@ CORP_MAP_TTL: timedelta = DART_LIMITS.corp_map_ttl
 #: corpCode 다운로드가 실패한 뒤 다시 시도하기까지의 간격.
 #: 종목마다 수 MB ZIP 을 다시 받지 않게 한다. 값의 출처는 ``config.DART_LIMITS`` 다.
 CORP_MAP_RETRY_AFTER: timedelta = DART_LIMITS.corp_map_retry_after
+
+
+#: 국내 단축코드: 숫자로 시작하는 6자리(ETF 등은 영문 대문자 포함, 예: 0126Z0).
+TICKER_PATTERN = re.compile(r"\d[0-9A-Z]{5}")
 
 
 class DartQuotaExceededError(Exception):
@@ -690,7 +695,11 @@ class DartScraper(BaseScraper):
                 self._corp_map_attempted_key = self.api_key
         code = self._corp_map.get(ticker)
         if not code:
-            logger.debug("[dart] No corp_code found for ticker=%s", ticker)
+            # 코드 꼴인데 없는 것(ETF 등)은 흔하다. 종목명·숫자를 넘긴 실수만 눈에 띄게 알린다
+            if isinstance(ticker, str) and TICKER_PATTERN.fullmatch(ticker):
+                logger.debug("[dart] No corp_code found for ticker=%s", ticker)
+            else:
+                logger.warning("[dart] 6자리 종목코드 문자열이 필요합니다: %r", ticker)
         return code
 
     def _raise_if_quota_spent(self, now: datetime) -> None:
@@ -980,7 +989,10 @@ class DartScraper(BaseScraper):
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
                 앞선 청크까지 받은 결과는 예외의 ``partial`` 에 담긴다.
+            TypeError: ``tickers`` 가 목록이 아니라 문자열 하나일 때.
         """
+        if isinstance(tickers, str):
+            raise TypeError(f"종목코드 목록을 주세요(예: ['005930']): {tickers!r}")
         result: dict[str, FinancialStatement | None] = dict.fromkeys(tickers, None)
         if not self._check_api_key():
             return result

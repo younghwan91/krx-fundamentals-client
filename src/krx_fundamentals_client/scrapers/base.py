@@ -15,6 +15,7 @@ import re
 import time
 import warnings
 from abc import ABC, abstractmethod
+from asyncio import AbstractEventLoop, get_running_loop
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -243,9 +244,9 @@ class BaseScraper(ABC):
     의 상수(``DEFAULT_HTTP`` 등)에서 온다. 인스턴스마다 바꾸려면 생성자에
     ``http=HttpConfig(...)`` 를 넘기거나 인스턴스 속성을 직접 바꾼다.
 
-    인스턴스 하나는 이벤트 루프 하나에서만 쓴다. httpx 클라이언트가 처음 쓴 루프에
-    묶이므로, ``asyncio.run`` 을 두 번 부르며 같은 인스턴스를 쓰면 "Event loop is
-    closed" 로 실패한다. 루프마다 새로 만들고 ``async with`` 로 닫는다.
+    인스턴스 하나는 한 번에 이벤트 루프 하나에서만 쓴다. httpx 클라이언트가 루프에
+    묶이므로, ``asyncio.run`` 을 다시 부르면 연결을 새로 연다. 한 ``asyncio.run`` 안에서
+    ``async with`` 로 열고 닫는 편이 낫다.
 
     Attributes:
         source: 로그 접두어로 쓰는 소스 이름. 하위 클래스가 정한다.
@@ -272,6 +273,7 @@ class BaseScraper(ABC):
                 None 이면 클래스 기본값을 그대로 쓴다.
         """
         self._client: httpx.AsyncClient | None = None
+        self._client_loop: AbstractEventLoop | None = None
         if http is not None:
             self.min_delay = http.min_delay
             self.max_delay = http.max_delay
@@ -298,12 +300,16 @@ class BaseScraper(ABC):
         )
 
     async def get_client(self) -> httpx.AsyncClient:
-        """공유 httpx 클라이언트를 돌려준다. 없거나 닫혔으면 새로 만든다.
+        """공유 httpx 클라이언트를 돌려준다. 없거나 닫혔거나 다른 루프의 것이면 새로 만든다.
 
         Returns:
             무작위 User-Agent·리다이렉트 추적이 설정된 ``httpx.AsyncClient``.
         """
-        if self._client is None or self._client.is_closed:
+        loop = get_running_loop()
+        # 끝난 루프에 묶인 연결을 쓰면 RuntimeError 가 나고, 조회 메서드는 그것을 None 으로 바꾼다
+        moved = self._client_loop is not None and self._client_loop is not loop
+        if self._client is None or self._client.is_closed or moved:
+            self._client_loop = loop
             self._client = httpx.AsyncClient(
                 timeout=self.timeout,
                 headers={"User-Agent": random.choice(USER_AGENTS)},
@@ -315,6 +321,9 @@ class BaseScraper(ABC):
         """열린 클라이언트를 닫고 비운다. 이미 닫혔으면 아무것도 하지 않는다."""
         # 먼저 떼어 낸다 — 닫는 동안 다른 태스크가 새로 연 클라이언트를 잃지 않게
         client, self._client = self._client, None
+        loop, self._client_loop = self._client_loop, None
+        if loop is not None and loop.is_closed():
+            return  # 끝난 루프의 연결은 닫을 수 없다
         if client is not None and not client.is_closed:
             await client.aclose()
 

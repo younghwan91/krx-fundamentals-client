@@ -13,9 +13,15 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
 
-from _display import fmt, print_header, print_table, require_dart_api_key
+from _display import (
+    fmt,
+    latest_filed_year,
+    open_dart_or_exit,
+    print_header,
+    print_table,
+    require_dart_api_key,
+)
 
 from krx_fundamentals_client import DartScraper, Dividend, InvestmentRatio, NaverScraper
 
@@ -98,9 +104,9 @@ def display_portfolio_averages(stocks: list[StockData]) -> None:
 async def main() -> None:
     api_key = require_dart_api_key()
 
-    year = datetime.now().year - 1
+    year = latest_filed_year()
+    dart = await open_dart_or_exit(api_key)
     naver = NaverScraper()
-    dart = DartScraper(api_key=api_key)
 
     print("🇰🇷 krx-fundamentals-client - 포트폴리오 분석 예제")
     print(f"   종목: {', '.join(name for _, name in PORTFOLIO)}")

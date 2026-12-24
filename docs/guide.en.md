@@ -296,7 +296,7 @@ CLI (`krx-fundamentals`) options:
 | Option | What it does |
 |---|---|
 | `STOCK ...` | One or more stock names or 6-character codes. |
-| `--json` / `--csv` | Print JSON or CSV instead of the table. Not together. |
+| `--json` / `--csv` | Print JSON or CSV instead of the table. Not together. `market_cap` is in 100 million KRW; `price` and financial statement amounts are in KRW (or the filing's `currency`). |
 | `--sort per\|pbr\|dividend\|cap` | Column order: `per` and `pbr` ascending, `dividend` and `cap` descending. |
 | `--financials N` | Show the last N fiscal years (1–10) of DART statements instead of ratios. Needs the `DART_API_KEY` environment variable; not with `--sort`. |
 
