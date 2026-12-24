@@ -4,15 +4,22 @@
 
 ### 추가
 - `Shareholder.stock_kind`: DART 는 주식 종류마다 행을 따로 주므로 같은 주주의 보통주와 우선주를 구분할 수 있게 했습니다.
+- `DartScraper.fetch_dividends(..., on_status=...)`: 다른 메서드처럼 실패 status 를 받습니다.
 
 ### 바뀐 동작
 - DART 재무제표: 연결과 개별 중 한 벌만 씁니다. 연결에 없는 계정을 개별 값으로 채우지 않고 `None` 으로 둡니다. 연결 행에 값이 하나도 없으면 개별을 씁니다.
+- `get_financials`·`get_dividends`: DART 요청이 실패해 빠진 해를 `UserWarning` 으로 알립니다. CLI `--financials` 는 "찾지 못했습니다" 대신 실패한 연도를 알리고 종료 코드 1 을 냅니다.
+- `fetch_shares_outstanding`: 공시 없음(013)일 때만 다음 보고서로 넘어갑니다. 점검(800)·오류(900) 등에서 3분기 값을 그해 값으로 돌려주지 않습니다.
 - DART 재무제표: 한 필드로 가는 계정이 둘이면(`매출액`·`영업수익`) 마지막 행이 아니라 값이 있는 첫 행을 씁니다.
 
 ### 고침
 - `FinancialStatement.currency` 가 외화 공시에서도 늘 `"KRW"` 이던 것을 DART 행의 통화로 채웁니다. CLI `--financials` 는 외화 금액을 원화 조·억으로 찍지 않습니다.
 - DART 순이익 계정 `분기순이익(손실)`·`반기순이익(손실)` 을 읽습니다.
 - `Executive.role`·`tenure` 가 늘 비던 것을 고쳤습니다(DART 응답 키 `chrg_job`·`hffc_pd`). `is_registered` 는 `사내이사`·`사외이사`·`감사` 처럼 직책으로 적은 등기임원도 참입니다.
+- DART corpCode 다운로드가 오류를 XML 로 줄 때도 status 를 읽습니다. 한도 소진(020)은 `DartQuotaExceededError` 로 올라옵니다.
+- corpCode 다운로드가 취소되거나 한도로 끝난 뒤 5분 동안 모든 종목이 `None` 이던 것을 고쳤습니다. 다운로드가 실패해 종목을 못 찾은 조회는 그 까닭을 `on_status` 로 알립니다.
+- DART 응답의 `list` 나 기업개황 항목이 `null` 이어도 예외가 나지 않습니다.
+- `years="2022"` 를 2년·0년으로 조회하지 않고 `TypeError` 를 냅니다. 숫자로 준 종목코드도 `TypeError` 로 알립니다.
 - 문서: 반기·3분기 손익이 3개월 값이라는 점과 `SharesOutstanding.stlm_dt` 의 실제 형식(YYYY-MM-DD)을 적었습니다.
 
 ## 0.3.0 — 2026-12-07

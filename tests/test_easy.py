@@ -47,7 +47,7 @@ def dart(monkeypatch):
     )
     inst.fetch_financials_batch = batch_from(inst)
     inst.fetch_dividends = AsyncMock(
-        side_effect=lambda t, y: None if y == 2024 else Dividend(ticker=t, year=y)
+        side_effect=lambda t, y, on_status=None: None if y == 2024 else Dividend(ticker=t, year=y)
     )
     inst.load_corp_codes = AsyncMock(return_value={"005930": "00126380"})
     inst.close = AsyncMock()
