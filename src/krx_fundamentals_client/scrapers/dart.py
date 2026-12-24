@@ -488,6 +488,8 @@ class DartScraper(BaseScraper):
         self._corp_map: dict[str, str] = {}
         self._corp_map_loaded_at: datetime | None = None
         self._corp_map_attempted_at: datetime | None = None
+        #: 그 시도에 쓴 키. 호출자가 키를 바꾸면 재시도 간격을 기다리지 않는다.
+        self._corp_map_attempted_key: str = api_key
         #: 마지막 corpCode 다운로드가 실패한 까닭(``on_status`` 와 같은 status). 성공하면 None.
         self._corp_map_failure: str | None = None
         self._corp_map_lock = asyncio.Lock()
@@ -562,7 +564,7 @@ class DartScraper(BaseScraper):
         """corpCode.xml ZIP을 다운로드하여 {stock_code: corp_code} 매핑을 반환한다.
 
         캐시가 있고 :data:`CORP_MAP_TTL` 이 지나지 않았으면 다시 받지 않는다.
-        받는 데 성공하면 캐시와 받은 시각을 갱신한다. 동시에 불러도 한 번만 받는다.
+        받는 데 성공하면 캐시와 받은 시각을 갱신한다. 동시에 불러도 성공하면 한 번만 받는다.
 
         Returns:
             종목코드 → DART 고유번호 매핑. API 키가 없으면 빈 딕셔너리. 다운로드나
@@ -638,7 +640,7 @@ class DartScraper(BaseScraper):
 
         비었거나 ``CORP_MAP_TTL`` 이 지났을 때 받는다. 호출자가 직접 채운 매핑
         (``_corp_map`` 만 있고 받은 시각이 없음)은 그대로 쓴다. 실패한 직후
-        ``CORP_MAP_RETRY_AFTER`` 동안은 다시 받지 않는다.
+        ``CORP_MAP_RETRY_AFTER`` 동안은 같은 키로 다시 받지 않는다.
 
         Args:
             now: 판단 기준 시각.
@@ -651,6 +653,8 @@ class DartScraper(BaseScraper):
         ):
             return False
         attempted = self._corp_map_attempted_at
+        if self._corp_map_attempted_key != self.api_key:
+            return True
         return attempted is None or now - attempted >= CORP_MAP_RETRY_AFTER
 
     async def _get_corp_code(self, ticker: str) -> str | None:
@@ -678,6 +682,7 @@ class DartScraper(BaseScraper):
                     raise
                 # 끝난 시도만 적는다 — 취소나 한도 예외 뒤에 5분 동안 "없음"만 돌려주지 않게
                 self._corp_map_attempted_at = now
+                self._corp_map_attempted_key = self.api_key
         code = self._corp_map.get(ticker)
         if not code:
             logger.debug("[dart] No corp_code found for ticker=%s", ticker)

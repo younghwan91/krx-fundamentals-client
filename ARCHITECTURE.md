@@ -151,7 +151,7 @@ fetch_dividends: alotMatter.json(reprt_code 11011) ─ _parse_dividend_rows ─ 
 
 `_get_corp_code` 는 `asyncio.Lock` 안에서 `_corp_map_due` 를 보고 `load_corp_codes` 를 부른다. 매핑이 비었거나
 `CORP_MAP_TTL`(1일)이 지났으면 받고, 다운로드가 실패하면 `CORP_MAP_RETRY_AFTER`(5분) 동안 다시 받지 않는다.
-동시에 불려도(`load_corp_codes` 를 직접 불러도) 한 번만 받는다. 한도 소진(020)이면 같은 키로는 그 5분 동안 다시 묻지 않고
+동시에 불려도 한 번만 받는다(`load_corp_codes` 를 직접 부르면 실패했을 때는 부를 때마다 다시 받는다). 한도 소진(020)이면 같은 키로는 그 5분 동안 다시 묻지 않고
 `DartQuotaExceededError` 를 올린다. 호출자가 `_corp_map` 을 직접 채우면(받은 시각 없음) 그대로 쓴다.
 
 ### 네이버·KRX

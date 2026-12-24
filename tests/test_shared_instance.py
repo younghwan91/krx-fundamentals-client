@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import time
 import zipfile
@@ -68,9 +69,10 @@ async def test_spent_key_is_asked_once_by_concurrent_lookups():
     assert scraper.fetch.await_count == 1
 
 
-async def test_spent_key_does_not_block_another_key():
-    scraper = scraper_with(json_response({"status": "020"}), _corp_zip())
-    with pytest.raises(DartQuotaExceededError):
+@pytest.mark.parametrize("status", ["010", "020"])
+async def test_failed_key_does_not_block_another_key(status):
+    scraper = scraper_with(json_response({"status": status}), _corp_zip())
+    with contextlib.suppress(DartQuotaExceededError):
         await scraper._get_corp_code("005930")
     scraper.api_key = "next-key"
     assert await scraper._get_corp_code("005930") == "A"
