@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import operator
 import re
 import warnings
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
@@ -22,10 +23,18 @@ from krx_fundamentals_client.models.schemas import (
     InvestmentRatio,
     ReportType,
 )
-from krx_fundamentals_client.scrapers.dart import DartQuotaExceededError, DartScraper
+from krx_fundamentals_client.scrapers.dart import (
+    NO_FILING_STATUS,
+    QUOTA_EXHAUSTED_STATUS,
+    DartQuotaExceededError,
+    DartScraper,
+)
 from krx_fundamentals_client.scrapers.naver import NaverScraper
 
 T = TypeVar("T")
+
+#: DART 조회가 실패한 사업연도와 그 status. ``(2023, "transport")`` 꼴.
+YearFailure = tuple[int, str]
 
 #: 국내 단축코드: 숫자로 시작하는 6자리(ETF 등은 영문 대문자 포함, 예: 0126Z0).
 _TICKER = re.compile(r"\d[0-9A-Z]{5}")
@@ -207,8 +216,17 @@ def _as_list(stocks: str | Sequence[str]) -> list[str]:
 
     Returns:
         종목 리스트.
+
+    Raises:
+        TypeError: 문자열이 아닌 종목이 있을 때. 숫자 ``5930`` 은 앞자리 0 이 사라져
+            어느 코드인지 알 수 없으므로 바꾸지 않는다.
     """
-    return [stocks] if isinstance(stocks, str) else list(stocks)
+    single = isinstance(stocks, str) or not isinstance(stocks, Iterable)
+    items: list[Any] = [stocks] if single else list(stocks)
+    for item in items:
+        if not isinstance(item, str):
+            raise TypeError(f"종목은 문자열로 주세요(예: '005930'): {item!r}")
+    return items
 
 
 def _as_years(years: int | Iterable[int]) -> list[int]:
@@ -219,8 +237,18 @@ def _as_years(years: int | Iterable[int]) -> list[int]:
 
     Returns:
         연도 리스트.
+
+    Raises:
+        TypeError: 문자열이거나 정수가 아닌 연도가 있을 때. 문자열 ``"2022"`` 를 글자마다
+            나눠 2년·0년을 조회하지 않게 한다.
     """
-    return [years] if isinstance(years, int) else list(years)
+    if isinstance(years, str):
+        raise TypeError(f"years 는 정수로 주세요(예: 2022): {years!r}")
+    items = years if isinstance(years, Iterable) else [years]
+    try:
+        return [operator.index(y) for y in items]  # numpy 정수도 받는다
+    except TypeError:
+        raise TypeError(f"years 는 정수로 주세요(예: 2022): {years!r}") from None
 
 
 async def _resolve_all(naver: NaverScraper, queries: Sequence[str]) -> list[str]:
@@ -310,11 +338,52 @@ async def _open_for(stocks: Sequence[str], api_key: str) -> tuple[list[str], Dar
     return tickers, await open_dart(api_key)
 
 
+def _failure_sink(
+    year: int, failures: list[YearFailure] | None
+) -> Callable[[str, str], None]:
+    """실패한 요청의 status 를 ``failures`` 에 더하는 ``on_status`` 콜백을 만든다.
+
+    공시 없음(013)은 실패가 아니고, 한도 소진(020)은 예외로 따로 올라가므로 뺀다.
+    """
+
+    def sink(status: str, context: str) -> None:
+        if failures is None or status in (NO_FILING_STATUS, QUOTA_EXHAUSTED_STATUS):
+            return
+        if (year, status) not in failures:
+            failures.append((year, status))
+
+    return sink
+
+
+def describe_failures(failures: Iterable[YearFailure]) -> str:
+    """요청이 실패한 연도를 "공시 없음"과 구별되는 한 문장으로 쓴다.
+
+    Args:
+        failures: ``(연도, status)`` 목록.
+
+    Returns:
+        실패한 연도와 status 를 담은 문장.
+    """
+    detail = ", ".join(f"{year}({status})" for year, status in failures)
+    return f"DART 요청이 실패해 빠진 결과가 있습니다(공시 없음이 아닙니다): {detail}"
+
+
+def _warn_failures(stocks: Sequence[str], failures: Sequence[YearFailure]) -> None:
+    """실패한 연도가 있으면 공개 헬퍼를 부른 줄에 ``UserWarning`` 을 낸다.
+
+    종목을 앞에 적는다 — 문구가 같으면 파이썬이 반복문의 두 번째 경고부터 숨긴다.
+    """
+    if failures:
+        message = f"{', '.join(stocks)}: {describe_failures(failures)}"
+        warnings.warn(message, UserWarning, stacklevel=3)
+
+
 async def fetch_financials_by_year(
     dart: DartScraper,
     tickers: list[str],
     years: Sequence[int],
     report_type: ReportType = ReportType.ANNUAL,
+    failures: list[YearFailure] | None = None,
 ) -> list[FinancialStatement]:
     """여러 종목의 재무제표를 연도마다 배치 호출(``fnlttMultiAcnt``) 한 번으로 받는다.
 
@@ -326,6 +395,8 @@ async def fetch_financials_by_year(
         tickers: 6자리 종목코드 목록.
         years: 사업연도 목록.
         report_type: 보고서 종류. 기본은 사업보고서.
+        failures: 주면 요청이 실패한 연도를 ``(연도, status)`` 로 여기에 더한다.
+            공시 없음(013)은 실패가 아니다.
 
     Returns:
         종목 순서대로, 한 종목 안에서는 ``years`` 순서대로 늘어놓은 재무제표.
@@ -350,7 +421,7 @@ async def fetch_financials_by_year(
             continue
         try:
             by_year[year] = await dart.fetch_financials_batch(
-                tickers, year, report_type=report_type
+                tickers, year, report_type=report_type, on_status=_failure_sink(year, failures)
             )
         except DartQuotaExceededError as e:
             if isinstance(e.partial, dict):
@@ -361,7 +432,11 @@ async def fetch_financials_by_year(
 
 
 async def _financials(
-    stocks: list[str], years: list[int], api_key: str, report_type: ReportType
+    stocks: list[str],
+    years: list[int],
+    api_key: str,
+    report_type: ReportType,
+    failures: list[YearFailure],
 ) -> list[FinancialStatement]:
     """종목들을 코드로 정하고 연도마다 배치로 재무제표를 받는다.
 
@@ -370,6 +445,7 @@ async def _financials(
         years: 사업연도 목록.
         api_key: DART OpenAPI 인증키.
         report_type: 보고서 종류.
+        failures: 요청이 실패한 연도를 더할 목록. 도중에 예외가 나도 호출자에게 남는다.
 
     Returns:
         :func:`fetch_financials_by_year` 의 결과.
@@ -385,7 +461,7 @@ async def _financials(
         return []  # corpCode 목록을 받을 까닭이 없다
     tickers, dart = await _open_for(stocks, api_key)
     try:
-        return await fetch_financials_by_year(dart, tickers, years, report_type)
+        return await fetch_financials_by_year(dart, tickers, years, report_type, failures)
     finally:
         await dart.close()
 
@@ -394,7 +470,8 @@ async def _dart_by_year(
     stock: str,
     years: list[int],
     api_key: str,
-    fetch: Callable[[DartScraper, str, int], Awaitable[T | None]],
+    fetch: Callable[[DartScraper, str, int, Callable[[str, str], None]], Awaitable[T | None]],
+    failures: list[YearFailure],
 ) -> list[T]:
     """종목 하나를 코드로 정하고 연도마다 DART 조회를 돌린다.
 
@@ -402,7 +479,8 @@ async def _dart_by_year(
         stock: 종목명 또는 6자리 코드.
         years: 조회할 사업연도 목록.
         api_key: DART OpenAPI 인증키.
-        fetch: ``(dart, 종목코드, 연도)`` 로 그해 결과(없으면 ``None``)를 내는 함수.
+        fetch: ``(dart, 종목코드, 연도, on_status)`` 로 그해 결과(없으면 ``None``)를 내는 함수.
+        failures: 요청이 실패한 연도를 더할 목록. 도중에 예외가 나도 호출자에게 남는다.
 
     Returns:
         ``None`` 을 뺀 연도별 결과. ``years`` 순서를 따른다.
@@ -416,7 +494,7 @@ async def _dart_by_year(
     found: list[T] = []
     try:
         for y in years:
-            item = await fetch(dart, ticker, y)
+            item = await fetch(dart, ticker, y, _failure_sink(y, failures))
             if item is not None:
                 found.append(item)
     except DartQuotaExceededError as e:
@@ -448,14 +526,20 @@ def get_financials(
 
     Returns:
         재무제표 목록. 종목 입력 순서대로, 한 종목 안에서는 연도 순서대로 놓인다.
-        공시가 없는 해는 빠진다. 종목은 각 항목의 ``ticker`` 로 구분한다.
+        공시가 없는 해는 빠진다. 종목은 각 항목의 ``ticker`` 로 구분한다. 요청이 실패해
+        빠진 해는 ``UserWarning`` 으로 알린다.
 
     Raises:
         DartKeyError: 키가 비었거나 틀렸을 때.
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
         DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 것은 ``e.partial``.
     """
-    return _run(_financials(_as_list(stock), _as_years(years), api_key, report_type))
+    stocks = _as_list(stock)
+    failures: list[YearFailure] = []
+    try:
+        return _run(_financials(stocks, _as_years(years), api_key, report_type, failures))
+    finally:
+        _warn_failures(stocks, failures)
 
 
 def get_dividends(stock: str, years: int | Iterable[int], *, api_key: str) -> list[Dividend]:
@@ -467,13 +551,26 @@ def get_dividends(stock: str, years: int | Iterable[int], *, api_key: str) -> li
         api_key: DART OpenAPI 인증키.
 
     Returns:
-        연도별 배당. 공시가 없는 해는 빠진다.
+        연도별 배당. 공시가 없는 해는 빠진다. 요청이 실패해 빠진 해는 ``UserWarning``
+        으로 알린다.
 
     Raises:
         DartKeyError: 키가 비었거나 틀렸을 때.
         StockNotFoundError: 종목을 하나로 정하지 못했을 때.
         DartQuotaExceededError: DART 일한도를 다 썼을 때. 그 전에 받은 해는 ``e.partial``.
     """
-    return _run(
-        _dart_by_year(stock, _as_years(years), api_key, lambda d, t, y: d.fetch_dividends(t, y))
-    )
+    failures: list[YearFailure] = []
+    try:
+        return _run(
+            _dart_by_year(
+                stock,
+                _as_years(years),
+                api_key,
+                lambda dart, ticker, year, on_status: dart.fetch_dividends(
+                    ticker, year, on_status=on_status
+                ),
+                failures,
+            )
+        )
+    finally:
+        _warn_failures([stock], failures)

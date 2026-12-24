@@ -40,7 +40,7 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 - 파일: `scrapers/base.py`, `dart.py`, `naver.py`, `krx.py`
 
 **12. 데이터 정확성 실응답 확인: L17**
-- 효과: `FinancialStatement.currency` 가 DART 행의 통화와 상관없이 늘 `"KRW"` 이고, 분기 보고서 `*_yoy` 의 비교 기간과 `SectorOverview.total_market_cap` 단위가 실응답으로 확인되지 않았습니다. 실 DART 호출이 필요해 관리자 확인 뒤 표본 응답을 픽스처로 남기고 고칩니다.
+- 효과: 분기 보고서 `*_yoy` 의 비교 기간과 `SectorOverview.total_market_cap` 단위가 실응답으로 확인되지 않았습니다. 실 DART 호출이 필요해 관리자 확인 뒤 표본 응답을 픽스처로 남기고 고칩니다.
 - 파일: `scrapers/dart.py`, `scrapers/krx.py`, `models/schemas.py`
 
 **제외한 항목**
@@ -80,4 +80,4 @@ DART 경로(기업개황·재무제표·100종목 배치 재무제표·발행주
 
 - 낮음 9·10·12, 배치 결과 모델, KRX 대안 검토.
 
-**버전 정책.** 1.0 전까지 minor 는 깨지는 변경을 담을 수 있지만 반드시 한 릴리스 앞서 `DeprecationWarning` 으로 예고하고, patch 는 고침만 담습니다. quant-airflow 는 아직 `@main` 을 설치하므로 main 에 머지한 것이 다음 이미지에 바로 들어갑니다. 위 여섯 이름을 건드리는 PR 은 quant-airflow 쪽을 확인한 뒤 머지합니다. PyPI 배포 뒤에는 quant-airflow 도 버전을 고정해 받기를 권합니다.
+**버전 정책.** 1.0 전까지 minor 는 깨지는 변경을 담을 수 있지만 반드시 한 릴리스 앞서 `DeprecationWarning` 으로 예고하고, patch 는 고침만 담습니다. quant-airflow 는 커밋을 고정해 설치하므로 그쪽 핀을 올릴 때 새 코드가 들어갑니다. 위 여섯 이름을 건드리는 PR 은 quant-airflow 쪽을 확인한 뒤 머지합니다. PyPI 배포 뒤에는 quant-airflow 도 버전을 고정해 받기를 권합니다.

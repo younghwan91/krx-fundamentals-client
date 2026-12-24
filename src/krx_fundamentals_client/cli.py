@@ -25,6 +25,8 @@ from pydantic import BaseModel
 from krx_fundamentals_client.easy import (
     DartKeyError,
     StockNotFoundError,
+    YearFailure,
+    describe_failures,
     fetch_financials_by_year,
     is_ticker,
     open_dart,
@@ -382,6 +384,21 @@ def _won(value: float | None) -> str:
     return "-" if value is None else _krw_eok(value / 1e8)
 
 
+def _amount(value: float | None, currency: str) -> str:
+    """재무제표 금액을 통화에 맞게 쓴다.
+
+    Args:
+        value: ``currency`` 통화의 금액.
+        currency: ``FinancialStatement.currency``.
+
+    Returns:
+        원화면 :func:`_won` 꼴, 외화면 ``"4,551,000,000 USD"`` 꼴. 값이 없으면 ``"-"``.
+    """
+    if value is None or currency == "KRW":
+        return _won(value)
+    return f"{value:,.0f} {currency}"
+
+
 def debt_ratio(fs: FinancialStatement) -> float | None:
     """부채비율(%) = 부채총계 / 자본총계 × 100 을 계산한다.
 
@@ -398,9 +415,9 @@ def debt_ratio(fs: FinancialStatement) -> float | None:
 
 FIN_COLUMNS: list[tuple[str, Callable[[FinancialStatement], str]]] = [
     ("연도", lambda f: str(f.year)),
-    ("매출액", lambda f: _won(f.revenue)),
-    ("영업이익", lambda f: _won(f.operating_income)),
-    ("순이익", lambda f: _won(f.net_income)),
+    ("매출액", lambda f: _amount(f.revenue, f.currency)),
+    ("영업이익", lambda f: _amount(f.operating_income, f.currency)),
+    ("순이익", lambda f: _amount(f.net_income, f.currency)),
     ("부채비율", lambda f: _num(debt_ratio(f), "%")),
 ]
 
@@ -445,7 +462,8 @@ async def run_financials(
         ascii_only: True 면 표의 구분선을 ASCII 로 그린다.
 
     Returns:
-        종료 코드. 하나라도 보였으면 0, 키 오류·일한도 소진이거나 보일 것이 없으면 1.
+        종료 코드. 받을 것을 다 받았으면 0. 키 오류·일한도 소진·실패한 요청이 있거나 보일 것이
+        없으면 1(받은 만큼은 출력한다).
     """
     this_year = date.today().year
     span = range(this_year - years, this_year)  # 올해 사업보고서는 내년 3월에 나온다
@@ -474,9 +492,12 @@ async def run_financials(
         print(_QUOTA_MESSAGE, file=sys.stderr)
         return 1
     quota_hit = False
+    failures: list[YearFailure] = []
     try:
         # 연도마다 배치 한 번 — 종목×연도로 부르면 DART 호출이 종목 수만큼 는다
-        statements = await fetch_financials_by_year(dart, [c for _, c in targets], list(span))
+        statements = await fetch_financials_by_year(
+            dart, [c for _, c in targets], list(span), failures=failures
+        )
     except DartQuotaExceededError as e:
         quota_hit = True  # 그 전에 받은 것은 아래에서 그대로 출력한다
         statements = e.partial if isinstance(e.partial, list) else []
@@ -484,7 +505,9 @@ async def run_financials(
         await dart.close()
 
     found = [(q, code, [fs for fs in statements if fs.ticker == code]) for q, code in targets]
-    if not quota_hit:  # 한도로 못 받은 종목을 "공시 없음"으로 알리지 않는다
+    if failures:
+        print(describe_failures(failures), file=sys.stderr)
+    if not quota_hit and not failures:  # 못 받은 종목을 "공시 없음"으로 알리지 않는다
         for q, code, sts in found:
             if not sts:
                 missing = f"{code}: {span[0]}~{span[-1]} 사업보고서 재무제표를 찾지 못했습니다."
@@ -506,7 +529,7 @@ async def run_financials(
     if quota_hit:
         print(_QUOTA_MESSAGE, file=sys.stderr)
         return 1
-    return 0 if found else 1
+    return 0 if found and not failures else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

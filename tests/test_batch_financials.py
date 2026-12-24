@@ -138,7 +138,7 @@ async def test_batch_matches_single_consolidated_first(dart_api):
 
 async def test_by_year_quota_keeps_earlier_years_and_chunk_partial():
     # 2023 은 다 받고, 2024 는 앞 청크(005930)만 받은 뒤 한도 — 받은 것은 종목·연도 순으로 남는다
-    async def batch(tickers, year, report_type=ReportType.ANNUAL):
+    async def batch(tickers, year, report_type=ReportType.ANNUAL, on_status=None):
         got = {t: FinancialStatement(ticker=t, year=year, report_type=report_type) for t in tickers}
         if year == 2024:
             e = DartQuotaExceededError("020")

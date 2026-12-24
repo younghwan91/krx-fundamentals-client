@@ -21,6 +21,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
+import httpx
+
 from krx_fundamentals_client.config import DART_BASE_URL, DART_HTTP, DART_LIMITS, HttpConfig
 from krx_fundamentals_client.models.schemas import (
     Company,
@@ -45,6 +47,8 @@ logger = logging.getLogger(__name__)
 QUOTA_EXHAUSTED_STATUS = "020"
 #: ``hyslrSttus`` 가 목록 끝에 붙이는 합계 행의 이름(공백 제거 후).
 _SHAREHOLDER_TOTAL_NAMES = frozenset({"계", "합계", "총계"})
+#: 해당 조건의 공시가 없다는 DART status. 실패가 아니라 정상적인 "없음"이다.
+NO_FILING_STATUS = "013"
 #: ``on_status`` 로 알리는 이 라이브러리 고유 status — 재시도 뒤에도 요청이 실패했다.
 #: DART 숫자 코드와 겹치지 않게 영문으로 둔다.
 TRANSPORT_FAILURE_STATUS = "transport"
@@ -100,7 +104,9 @@ ACCOUNT_MAP: dict[str, str] = {
     "당기순이익": "net_income",
     "당기순이익(손실)": "net_income",
     "분기순이익": "net_income",
+    "분기순이익(손실)": "net_income",
     "반기순이익": "net_income",
+    "반기순이익(손실)": "net_income",
     "자산총계": "total_assets",
     "부채총계": "total_liabilities",
     "자본총계": "total_equity",
@@ -152,17 +158,40 @@ def _calc_yoy(current: float | None, prior: float | None) -> float | None:
     return (current - prior) / abs(prior) * 100
 
 
-def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]:
-    """fnlttSinglAcnt/fnlttMultiAcnt 응답의 한 종목분 ``list`` 행을 필드별로 뽑는다.
+def _account_field(row: dict[str, Any]) -> str | None:
+    """행의 계정명을 :data:`ACCOUNT_MAP` 의 필드명으로 바꾼다. 매핑에 없으면 None."""
+    return ACCOUNT_MAP.get((row.get("account_nm") or "").strip())
 
-    CFS(연결) 값이 이미 있으면 OFS(개별)로 덮어쓰지 않는다 — 같은 계정이
-    연결·개별 두 벌로 오는 경우 연결을 우선한다. :data:`YOY_FIELDS`에 해당하는
-    항목은 같은 행의 ``frmtrm_amount``(전년동기)도 함께 뽑아 ``{field}_prior``로
-    담고, 이를 바탕으로 ``{field}_yoy``(%)도 계산해 넣는다.
+
+def _select_statement_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """한 종목분 행에서 연결(CFS)·개별(OFS) 중 한 벌만 고른다.
+
+    계정마다 따로 고르면 연결에 없는 계정이 개별 값으로 채워져, 연결 영업이익과
+    개별 매출이 한 재무제표에 섞인다. 그래서 한 벌을 통째로 고른다.
 
     Args:
-        rows: 한 종목의 응답 행 목록. 계정명은 :data:`ACCOUNT_MAP` 으로 필드에 잇고,
-            매핑에 없는 계정은 건너뛴다.
+        rows: 한 종목의 응답 행 목록.
+
+    Returns:
+        :data:`ACCOUNT_MAP` 에 있는 계정의 행. 연결 행에 값이 하나라도 있으면 연결만,
+        없으면 개별만 담는다.
+    """
+    mapped = [row for row in rows if _account_field(row)]
+    consolidated = [row for row in mapped if row.get("fs_div") != "OFS"]
+    if any(parse_float(row.get("thstrm_amount")) is not None for row in consolidated):
+        return consolidated
+    return [row for row in mapped if row.get("fs_div") == "OFS"]
+
+
+def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]:
+    """:func:`_select_statement_rows` 가 고른 행을 필드별 값으로 바꾼다.
+
+    한 필드로 가는 계정이 둘 이상이면(``매출액`` 과 ``영업수익``) 값이 있는 첫 행을
+    쓴다. :data:`YOY_FIELDS` 에 해당하는 항목은 같은 행의 ``frmtrm_amount``(전년동기)도
+    함께 뽑아 ``{field}_prior`` 로 담고, 이를 바탕으로 ``{field}_yoy``(%)도 계산해 넣는다.
+
+    Args:
+        rows: 연결·개별 중 한 벌의 행 목록.
 
     Returns:
         필드명 → 당기 값(``thstrm_amount``) 딕셔너리. ``{field}_prior``·``{field}_yoy``
@@ -170,14 +199,13 @@ def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]
     """
     values: dict[str, float | None] = {}
     for row in rows:
-        fs_div = row.get("fs_div", "")
-        account_nm = row.get("account_nm", "").strip()
-        field = ACCOUNT_MAP.get(account_nm)
+        field = _account_field(row)
         if not field:
             continue
-        if field in values and fs_div == "OFS":
+        amount = parse_float(row.get("thstrm_amount"))
+        if field in values and (values[field] is not None or amount is None):
             continue
-        values[field] = parse_float(row.get("thstrm_amount"))
+        values[field] = amount
         if field in YOY_FIELDS:
             values[f"{field}_prior"] = parse_float(row.get("frmtrm_amount"))
     for field in YOY_FIELDS:
@@ -186,23 +214,28 @@ def _parse_financial_rows(rows: list[dict[str, Any]]) -> dict[str, float | None]
 
 
 def _build_financial_statement(
-    ticker: str, year: int, report_type: ReportType, values: dict[str, float | None],
+    ticker: str, year: int, report_type: ReportType, rows: list[dict[str, Any]],
 ) -> FinancialStatement:
-    """``_parse_financial_rows``의 결과를 :class:`FinancialStatement`로 조립한다.
+    """한 종목분 응답 행을 :class:`FinancialStatement`로 조립한다.
 
     Args:
         ticker: 종목코드(6자리).
         year: 사업연도.
         report_type: 보고서 종류.
-        values: :func:`_parse_financial_rows` 가 돌려준 필드별 값. 없는 키는 None 이다.
+        rows: fnlttSinglAcnt/fnlttMultiAcnt 응답의 한 종목분 ``list`` 행.
 
     Returns:
-        조립한 재무제표.
+        조립한 재무제표. 찾지 못한 계정은 None 이고, 통화는 쓴 행의 ``currency``
+        (없으면 ``"KRW"``)다.
     """
+    selected = _select_statement_rows(rows)
+    values = _parse_financial_rows(selected)
+    currencies = ((row.get("currency") or "").strip().upper() for row in selected)
     return FinancialStatement(
         ticker=ticker,
         year=year,
         report_type=report_type,
+        currency=next((c for c in currencies if c), "KRW"),
         revenue=values.get("revenue"),
         operating_income=values.get("operating_income"),
         net_income=values.get("net_income"),
@@ -269,6 +302,16 @@ def _parse_dividend_rows(items: list[dict[str, Any]]) -> dict[str, Any]:
         "total_dividends": _dividend_row_value(items, "현금배당금총액"),
         "stlm_dt": stlm_dt,
     }
+
+
+def _is_registered_executive(label: str | None) -> bool:
+    """exctvSttus ``rgist_exctv_at`` 이 등기임원을 뜻하는지 본다.
+
+    회사에 따라 ``등기임원`` 대신 ``사내이사``·``사외이사``·``감사`` 처럼 직책을 적는다.
+    모두 등기해야 하는 자리라 ``미등기``·``비등기`` 와 빈 값·``-`` 만 아니라고 본다.
+    """
+    text = "".join((label or "").split())
+    return text not in ("", "-") and not text.startswith(("미등기", "비등기"))
 
 
 #: stockTotqySttus ``se`` 가 이 말을 담으면(공백 제거 뒤) 보통주 후보가 아니다 — 먼저 본다.
@@ -352,6 +395,29 @@ def _parse_shares_outstanding(
     )
 
 
+def _error_payload(resp: httpx.Response) -> dict[str, Any]:
+    """corpCode.xml 이 ZIP 대신 준 오류 본문(JSON 또는 XML)에서 status·message 를 읽는다.
+
+    Args:
+        resp: ZIP 으로 열리지 않은 응답.
+
+    Returns:
+        ``status``·``message`` 를 담은 딕셔너리. 둘 다 아닌 본문(점검 HTML 등)이면 빈 딕셔너리.
+    """
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return data
+    try:
+        root = ET.fromstring(resp.content)
+    except ET.ParseError:
+        return {}
+    status = (root.findtext("status") or "").strip()
+    return {"status": status, "message": (root.findtext("message") or "").strip()} if status else {}
+
+
 def _parse_corp_zip(content: bytes) -> dict[str, str]:
     """corpCode.xml ZIP 을 읽어 ``{종목코드: 고유번호}`` 매핑을 만든다.
 
@@ -422,6 +488,8 @@ class DartScraper(BaseScraper):
         self._corp_map: dict[str, str] = {}
         self._corp_map_loaded_at: datetime | None = None
         self._corp_map_attempted_at: datetime | None = None
+        #: 마지막 corpCode 다운로드가 실패한 까닭(``on_status`` 와 같은 status). 성공하면 None.
+        self._corp_map_failure: str | None = None
         self._corp_map_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
@@ -465,12 +533,13 @@ class DartScraper(BaseScraper):
             on_status: 000이 아닌 status 를 받을 콜백 ``(status, context)``.
 
         Returns:
-            정상(000)이면 True. 그 밖의 status 는 경고 로그를 남기고 False.
+            정상(000)이면 True. 그 밖의 status 는 경고 로그를 남기고 False. status 가
+            없거나 비었으면 :data:`INVALID_JSON_STATUS` 로 본다.
 
         Raises:
             DartQuotaExceededError: status 가 020(일한도 소진)일 때.
         """
-        status = data.get("status", "")
+        status = data.get("status") or INVALID_JSON_STATUS  # status 없는 JSON 은 DART 응답이 아니다
         if status == "000":
             return True
         if on_status is not None:
@@ -497,7 +566,7 @@ class DartScraper(BaseScraper):
             파싱이 실패하면 기존 캐시(없으면 빈 딕셔너리)를 그대로 돌려준다.
 
         Raises:
-            DartQuotaExceededError: ZIP 대신 온 JSON 오류 응답의 status 가 020일 때.
+            DartQuotaExceededError: ZIP 대신 온 오류 응답(JSON·XML)의 status 가 020일 때.
         """
         if not self._check_api_key():
             return {}
@@ -515,25 +584,26 @@ class DartScraper(BaseScraper):
             resp = await self.fetch(url, params={"crtfc_key": self.api_key})
         except Exception as e:
             logger.warning("[dart] Failed to download corp code ZIP: %s", describe_http_error(e))
+            self._corp_map_failure = TRANSPORT_FAILURE_STATUS
             return self._corp_map
 
         try:
             # 파싱은 수십 MB XML 을 도는 CPU 작업 — 이벤트 루프를 막지 않게 스레드에서
             mapping = await asyncio.to_thread(_parse_corp_zip, resp.content)
         except zipfile.BadZipFile:
-            # 일한도 소진 등 오류 시 ZIP 대신 JSON 오류 payload 가 온다.
-            try:
-                data = resp.json()
-            except Exception:
-                data = {}
+            # 틀린 키·일한도 소진 등 오류 시 ZIP 대신 status 가 든 JSON 이나 XML 이 온다.
+            data = _error_payload(resp)
+            self._corp_map_failure = data.get("status") or INVALID_JSON_STATUS
             self._check_response(data, "corp_codes")
             logger.error("[dart] corp code download returned non-ZIP payload: %s", data)
             return self._corp_map
         except Exception:
             logger.exception("[dart] Failed to parse corp code XML")
+            self._corp_map_failure = INVALID_JSON_STATUS
             return self._corp_map
 
         self._corp_map = mapping
+        self._corp_map_failure = None
         self._corp_map_loaded_at = datetime.now()
         logger.info("[dart] Loaded %d corp code mappings", len(mapping))
         return self._corp_map
@@ -592,14 +662,32 @@ class DartScraper(BaseScraper):
         async with self._corp_map_lock:
             now = datetime.now()
             if self._corp_map_due(now):
-                self._corp_map_attempted_at = now
                 await self.load_corp_codes()
+                # 끝난 시도만 적는다 — 취소나 한도 예외 뒤에 5분 동안 "없음"만 돌려주지 않게
+                self._corp_map_attempted_at = now
         code = self._corp_map.get(ticker)
         if not code:
             logger.debug("[dart] No corp_code found for ticker=%s", ticker)
         return code
 
-    async def _require_corp_code(self, ticker: str) -> str | None:
+    def _report_corp_map_failure(
+        self, context: str, on_status: Callable[[str, str], None] | None
+    ) -> None:
+        """매핑을 못 받아 종목을 찾지 못했으면 그 까닭을 알린다.
+
+        알리지 않으면 재시도 간격 동안의 모든 조회가 "공시 없음"과 구별되지 않는다.
+        매핑이 있는데 종목만 없는 경우는 실패가 아니라 부르지 않는다.
+        """
+        if not self._corp_map and self._corp_map_failure:
+            detail = "corpCode 매핑이 없음"
+            self._report_failure(self._corp_map_failure, context, detail, on_status)
+
+    async def _require_corp_code(
+        self,
+        ticker: str,
+        context: str = "",
+        on_status: Callable[[str, str], None] | None = None,
+    ) -> str | None:
         """API 키가 설정돼 있고 corp_code를 찾을 수 있을 때만 그 값을 반환한다.
 
         둘 중 하나라도 아니면 ``None`` — 호출부는 각자의 빈 반환값으로
@@ -607,6 +695,8 @@ class DartScraper(BaseScraper):
 
         Args:
             ticker: 종목코드(6자리).
+            context: 로그와 ``on_status`` 에 넘길 호출 설명.
+            on_status: 매핑을 받지 못했을 때 그 status 를 ``(status, context)`` 로 받을 콜백.
 
         Returns:
             DART 고유번호. API 키가 없거나 매핑에 없으면 None.
@@ -616,7 +706,10 @@ class DartScraper(BaseScraper):
         """
         if not self._check_api_key():
             return None
-        return await self._get_corp_code(ticker)
+        code = await self._get_corp_code(ticker)
+        if not code:
+            self._report_corp_map_failure(context, on_status)
+        return code
 
     # ------------------------------------------------------------------
     # 2. Company Info (기업개황)
@@ -675,7 +768,8 @@ class DartScraper(BaseScraper):
         """요청 실패를 경고 로그와 ``on_status`` 콜백으로 알린다.
 
         Args:
-            status: :data:`TRANSPORT_FAILURE_STATUS` 또는 :data:`INVALID_JSON_STATUS`.
+            status: :data:`TRANSPORT_FAILURE_STATUS`·:data:`INVALID_JSON_STATUS`, 또는
+                corpCode 다운로드가 받은 DART status.
             context: 호출 설명.
             detail: URL 이 없는 오류 요약 (예: ``"HTTP 500"``).
             on_status: 있으면 ``(status, context)`` 로 부른다.
@@ -713,7 +807,7 @@ class DartScraper(BaseScraper):
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
-        corp_code = await self._require_corp_code(ticker)
+        corp_code = await self._require_corp_code(ticker, context, on_status)
         if not corp_code:
             return None
         params = _report_params(corp_code, year, report_type)
@@ -738,11 +832,11 @@ class DartScraper(BaseScraper):
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
-        corp_code = await self._require_corp_code(ticker)
+        context = f"company({ticker})"
+        corp_code = await self._require_corp_code(ticker, context)
         if not corp_code:
             return None
 
-        context = f"company({ticker})"
         data = await self._get_json("company.json", {"corp_code": corp_code}, context)
         if data is None or not self._check_response(data, context):
             return None
@@ -757,15 +851,15 @@ class DartScraper(BaseScraper):
         return Company(
             ticker=ticker,
             corp_code=corp_code,
-            name=data.get("corp_name", ""),
-            name_en=data.get("corp_name_eng", ""),
+            name=data.get("corp_name") or "",
+            name_en=data.get("corp_name_eng") or "",
             market=CORP_CLS_TO_MARKET.get(corp_cls),
-            industry=data.get("induty_code", ""),
-            ceo=data.get("ceo_nm", ""),
-            address=data.get("adres", ""),
-            website=data.get("hm_url", ""),
-            ir_url=data.get("ir_url", ""),
-            established_date=data.get("est_dt", ""),
+            industry=data.get("induty_code") or "",
+            ceo=data.get("ceo_nm") or "",
+            address=data.get("adres") or "",
+            website=data.get("hm_url") or "",
+            ir_url=data.get("ir_url") or "",
+            established_date=data.get("est_dt") or "",
             fiscal_month=fiscal_month,
         )
 
@@ -807,8 +901,7 @@ class DartScraper(BaseScraper):
         if data is None:
             return None
 
-        values = _parse_financial_rows(data.get("list", []))
-        return _build_financial_statement(ticker, year, report_type, values)
+        return _build_financial_statement(ticker, year, report_type, (data.get("list") or []))
 
     async def fetch_financials_batch(
         self,
@@ -854,42 +947,39 @@ class DartScraper(BaseScraper):
         reprt_code = REPORT_CODE[report_type]
         context = f"financials_batch({year},{report_type})"
 
-        for i in range(0, len(tickers), MULTI_BATCH_SIZE):
-            batch = tickers[i : i + MULTI_BATCH_SIZE]
-            corp_to_ticker: dict[str, str] = {}
-            for ticker in batch:
-                corp_code = await self._get_corp_code(ticker)
-                if corp_code:
-                    corp_to_ticker[corp_code] = ticker
-            if not corp_to_ticker:
-                continue
-
-            params = {
-                "corp_code": ",".join(corp_to_ticker),
-                "bsns_year": str(year),
-                "reprt_code": reprt_code,
-            }
-            data = await self._get_json("fnlttMultiAcnt.json", params, context, on_status)
-            if data is None:
-                continue  # 이 청크만 건너뛰고 앞뒤 청크 결과는 남긴다
-            try:
-                ok = self._check_response(data, context, on_status=on_status)
-            except DartQuotaExceededError as e:
-                e.partial = result
-                raise
-            if not ok:
-                continue
-
-            by_corp: dict[str, list[dict[str, Any]]] = {}
-            for item in data.get("list", []):
-                by_corp.setdefault(item.get("corp_code", ""), []).append(item)
-
-            for corp_code, ticker in corp_to_ticker.items():
-                rows = by_corp.get(corp_code)
-                if not rows:
+        try:
+            for i in range(0, len(tickers), MULTI_BATCH_SIZE):
+                batch = tickers[i : i + MULTI_BATCH_SIZE]
+                corp_to_ticker: dict[str, str] = {}
+                for ticker in batch:
+                    corp_code = await self._get_corp_code(ticker)
+                    if corp_code:
+                        corp_to_ticker[corp_code] = ticker
+                if not corp_to_ticker:
+                    self._report_corp_map_failure(context, on_status)
                     continue
-                values = _parse_financial_rows(rows)
-                result[ticker] = _build_financial_statement(ticker, year, report_type, values)
+
+                params = {
+                    "corp_code": ",".join(corp_to_ticker),
+                    "bsns_year": str(year),
+                    "reprt_code": reprt_code,
+                }
+                data = await self._get_json("fnlttMultiAcnt.json", params, context, on_status)
+                if data is None or not self._check_response(data, context, on_status=on_status):
+                    continue  # 이 청크만 건너뛰고 앞뒤 청크 결과는 남긴다
+
+                by_corp: dict[str, list[dict[str, Any]]] = {}
+                for item in data.get("list") or []:
+                    by_corp.setdefault(item.get("corp_code", ""), []).append(item)
+
+                for corp_code, ticker in corp_to_ticker.items():
+                    rows = by_corp.get(corp_code)
+                    if not rows:
+                        continue
+                    result[ticker] = _build_financial_statement(ticker, year, report_type, rows)
+        except DartQuotaExceededError as e:
+            e.partial = result  # 매핑을 갱신하다 한도가 떨어져도 앞 청크 결과는 남긴다
+            raise
 
         return result
 
@@ -919,13 +1009,16 @@ class DartScraper(BaseScraper):
 
         Returns:
             처음 값이 잡힌 보고서의 발행주식수. API 키가 없거나, corp_code 를 못
-            찾거나, 네 보고서 모두 실패 status·보통주 행 판정 실패면 None. 요청 자체가
-            실패하면(전송 오류·JSON 아님) 다른 보고서로 넘어가지 않고 바로 None.
+            찾거나, 네 보고서 모두 공시가 없거나(013) 보통주 행 판정에 실패하면 None.
+            요청이 실패하거나 013 이 아닌 오류 status 면 다른 보고서로 넘어가지 않고
+            바로 None.
 
         Raises:
             DartQuotaExceededError: 일한도 소진(status 020) 응답을 받았을 때.
         """
-        corp_code = await self._require_corp_code(ticker)
+        corp_code = await self._require_corp_code(
+            ticker, f"shares_outstanding({ticker},{year})", on_status
+        )
         if not corp_code:
             return None
 
@@ -938,9 +1031,11 @@ class DartScraper(BaseScraper):
                 # 다른 기간의 값을 정답처럼 돌려준다 — 여기서 멈춘다.
                 return None
             if not self._check_response(data, context, on_status=on_status):
-                continue
+                if data.get("status") == NO_FILING_STATUS:
+                    continue
+                return None  # 점검(800)·오류(900) 등도 "이 보고서엔 없음"이 아니다
 
-            parsed = _parse_shares_outstanding(data.get("list", []), context)
+            parsed = _parse_shares_outstanding((data.get("list") or []), context)
             if parsed is None:
                 continue
 
@@ -960,12 +1055,18 @@ class DartScraper(BaseScraper):
     # 4. Dividends (배당)
     # ------------------------------------------------------------------
 
-    async def fetch_dividends(self, ticker: str, year: int) -> Dividend | None:
+    async def fetch_dividends(
+        self,
+        ticker: str,
+        year: int,
+        on_status: Callable[[str, str], None] | None = None,
+    ) -> Dividend | None:
         """``alotMatter.json`` 으로 사업보고서의 배당 사항을 가져온다.
 
         Args:
             ticker: 종목코드(6자리).
             year: 사업연도. 사업보고서(11011)만 조회한다.
+            on_status: 000이 아닌 status 를 ``(status, context)`` 로 받을 콜백.
 
         Returns:
             배당 정보. 응답 행에 해당 항목이 없으면 그 필드는 None 이다.
@@ -977,11 +1078,13 @@ class DartScraper(BaseScraper):
         """
         # 배당에 관한 사항: alotMatter.json (alotDvdnd.json 은 존재하지 않는 URL — status 101)
         context = f"dividends({ticker},{year})"
-        data = await self._fetch_report("alotMatter.json", context, ticker, year)
+        data = await self._fetch_report(
+            "alotMatter.json", context, ticker, year, on_status=on_status
+        )
         if data is None:
             return None
 
-        items: list[dict[str, Any]] = data.get("list", [])
+        items: list[dict[str, Any]] = (data.get("list") or [])
         parsed = _parse_dividend_rows(items)
         return Dividend(ticker=ticker, year=year, **parsed)
 
@@ -993,6 +1096,8 @@ class DartScraper(BaseScraper):
         """``hyslrSttus.json`` 으로 사업보고서의 최대주주·특수관계인 현황을 가져온다.
 
         이름이 빈 행은 건너뛴다. 보유주식수·지분율을 읽지 못하면 0 으로 둔다.
+        DART 는 주식 종류마다 행을 따로 주므로 한 사람이 여러 번 나올 수 있다.
+        지분율을 더하기 전에 ``stock_kind`` 로 거른다.
 
         Args:
             ticker: 종목코드(6자리).
@@ -1012,7 +1117,7 @@ class DartScraper(BaseScraper):
             return []
 
         results: list[Shareholder] = []
-        for item in data.get("list", []):
+        for item in data.get("list") or []:
             name = (item.get("nm") or "").strip()
             if not name or name.replace(" ", "") in _SHAREHOLDER_TOTAL_NAMES:
                 continue  # 합계 행을 주주로 넣으면 지분율을 두 번 센다
@@ -1020,6 +1125,7 @@ class DartScraper(BaseScraper):
                 Shareholder(
                     ticker=ticker,
                     name=name,
+                    stock_kind=(item.get("stock_knd") or "").strip(),
                     shares=parse_int(item.get("trmend_posesn_stock_co"), default=0),
                     ownership_pct=parse_float(item.get("trmend_posesn_stock_qota_rt")) or 0.0,
                     report_date=f"{year}",
@@ -1034,8 +1140,8 @@ class DartScraper(BaseScraper):
     async def fetch_executives(self, ticker: str, year: int) -> list[Executive]:
         """``exctvSttus.json`` 으로 사업보고서의 임원 현황을 가져온다.
 
-        이름이 빈 행은 건너뛴다. ``rgist_exctv_at`` 이 ``"등기임원"`` 이면
-        등기임원으로 본다.
+        이름이 빈 행은 건너뛴다. 등기 여부는 ``rgist_exctv_at`` 으로 정한다
+        (:func:`_is_registered_executive`).
 
         Args:
             ticker: 종목코드(6자리).
@@ -1054,21 +1160,20 @@ class DartScraper(BaseScraper):
             return []
 
         results: list[Executive] = []
-        for item in data.get("list", []):
+        for item in data.get("list") or []:
             name = (item.get("nm") or "").strip()
             if not name:
                 continue
-            registered_raw = (item.get("rgist_exctv_at") or "").strip()
             results.append(
                 Executive(
                     ticker=ticker,
                     name=name,
-                    birth_year=item.get("birth_ym", ""),
-                    gender=item.get("sexdstn", ""),
-                    position=item.get("ofcps", ""),
-                    role=item.get("main_work", ""),
-                    tenure=item.get("term_end_on", ""),
-                    is_registered=registered_raw == "등기임원",
+                    birth_year=item.get("birth_ym") or "",
+                    gender=item.get("sexdstn") or "",
+                    position=item.get("ofcps") or "",
+                    role=item.get("chrg_job") or "",
+                    tenure=item.get("hffc_pd") or "",
+                    is_registered=_is_registered_executive(item.get("rgist_exctv_at")),
                 )
             )
         return results
